@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { startLogin } from "@/const";
 import { Button } from "@/components/ui/button";
@@ -7,10 +7,12 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import SmartFormatPanel from "@/components/SmartFormatPanel";
 import UploadZone from "@/components/UploadZone";
-import { deriveDocumentTitle } from "@shared/fileName.js";
+import { deriveDocumentTitle, fallbackTitleForFormat } from "@shared/fileName.js";
+import { findTemplatePlaceholders } from "@shared/placeholders.js";
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogFooter, AlertDialogTitle, AlertDialogDescription, AlertDialogAction, AlertDialogCancel } from "@/components/ui/alert-dialog";
 import LivePreview from "@/components/LivePreview";
 import AIPanel from "@/components/AIPanel";
-import { FileText, FileSpreadsheet, Presentation, Sparkles, Loader2, ArrowDownToLine, LogIn, Code2, Braces } from "lucide-react";
+import { FileText, FileSpreadsheet, Presentation, Sparkles, Loader2, ArrowDownToLine, LogIn, Code2, Braces, TriangleAlert } from "lucide-react";
 const formatConfig = {
   docx: {
     label: "Word",
@@ -62,6 +64,8 @@ export default function Home() {
   const [downloadUrl, setDownloadUrl] = useState(null);
   const [downloadFileName, setDownloadFileName] = useState(null);
   const [uploadedName, setUploadedName] = useState("");
+  const [placeholderDialogOpen, setPlaceholderDialogOpen] = useState(false);
+  const placeholders = useMemo(() => findTemplatePlaceholders(text), [text]);
   const [smartOptions, setSmartOptions] = useState({
     template: "blank",
     academic: "none",
@@ -92,11 +96,18 @@ export default function Home() {
     logout
   } = useAuth();
   const convertMutation = trpc.conversion.convertText.useMutation();
-  const handleConvert = useCallback(async () => {
+  const handleConvert = useCallback(async (force = false) => {
     if (!text.trim()) {
       toast.error("Please enter some text to convert.");
       return;
     }
+    // Guardrail: never silently generate a file full of template
+    // placeholders like [Your Name]. Make the user choose consciously.
+    if (!force && placeholders.needsConfirmation) {
+      setPlaceholderDialogOpen(true);
+      return;
+    }
+    setPlaceholderDialogOpen(false);
     setIsConverting(true);
     setDownloadUrl(null);
     setDownloadFileName(null);
@@ -104,7 +115,7 @@ export default function Home() {
       const result = await convertMutation.mutateAsync({
         text: text.trim(),
         format: selectedFormat,
-        title: deriveDocumentTitle(text, uploadedName),
+        title: deriveDocumentTitle(text, uploadedName, fallbackTitleForFormat(selectedFormat)),
         options: smartOptions,
       });
       setDownloadUrl(result.url);
@@ -120,7 +131,7 @@ export default function Home() {
     } finally {
       setIsConverting(false);
     }
-  }, [text, selectedFormat, smartOptions, convertMutation, uploadedName]);
+  }, [text, selectedFormat, smartOptions, convertMutation, uploadedName, placeholders]);
   const handleDownload = useCallback(() => {
     if (downloadUrl) {
       const a = document.createElement("a");
@@ -217,7 +228,7 @@ export default function Home() {
               <p className="text-sm text-muted-foreground mb-3">
                 Upload a file above, or type / paste your text here. Don't worry about messy formatting, RogbaDox fixes headings, spacing and lists automatically in the next step.
               </p>
-              <Textarea value={text} onChange={e => setText(e.target.value)} placeholder={`Type or paste your text here...
+              <Textarea id="rogbadox-content" value={text} onChange={e => setText(e.target.value)} placeholder={`Type or paste your text here...
 
 # Heading 1
 ## Heading 2
@@ -231,9 +242,17 @@ Alice, 30, New York
 Bob, 25, London`} className="min-h-[280px] font-mono text-sm resize-y bg-secondary/20 border-border focus:border-primary/50 focus:ring-primary/20" />
             </div>
 
-            <SmartFormatPanel text={text} setText={setText} options={smartOptions} setOptions={setSmartOptions} onTemplateFormatChange={(fmt) => { setSelectedFormat(fmt); setDownloadUrl(null); setDownloadFileName(null); }} />
+            <SmartFormatPanel text={text} setText={setText} uploadedName={uploadedName} options={smartOptions} setOptions={setSmartOptions} onTemplateFormatChange={(fmt) => { setSelectedFormat(fmt); setDownloadUrl(null); setDownloadFileName(null); }} />
 
             <AIPanel text={text} setText={setText} />
+
+            {placeholders.hasPlaceholders && <div role="alert" className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              <TriangleAlert className="w-5 h-5 shrink-0" />
+              <div>
+                <p className="font-semibold">{placeholders.count} template placeholder{placeholders.count === 1 ? "" : "s"} still in your text</p>
+                <p className="mt-1">Replace {placeholders.examples.slice(0, 3).join(", ")}{placeholders.uniqueCount > 3 ? ` and ${placeholders.uniqueCount - 3} more` : ""} with your real content in Step 2, or they will appear in your downloaded file.</p>
+              </div>
+            </div>}
 
             {/* Action Buttons */}
             <div className="pt-2">
@@ -244,7 +263,7 @@ Bob, 25, London`} className="min-h-[280px] font-mono text-sm resize-y bg-seconda
                 Click the big button, wait a few seconds, then download. Your formatting choices above are applied automatically.
               </p>
               <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                <Button onClick={handleConvert} disabled={isConverting || !text.trim()} className="flex-1 h-12 text-base font-semibold gap-2 bg-primary hover:bg-primary/90">
+                <Button onClick={() => handleConvert(false)} disabled={isConverting || !text.trim()} className="flex-1 h-12 text-base font-semibold gap-2 bg-primary hover:bg-primary/90">
                   {isConverting ? <>
                     <Loader2 className="w-5 h-5 animate-spin" />
                     Making your file...

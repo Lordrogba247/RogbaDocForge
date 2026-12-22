@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanDownloadName, deriveDocumentTitle, safeFileName } from "./fileName.js";
+import { cleanDownloadName, deriveDocumentTitle, fallbackTitleForFormat, isPlaceholderTitle, safeFileName } from "./fileName.js";
 
 describe("clean download filenames", () => {
   it("derives title from uploaded thesis filename, not CHAPTER ONE", () => {
@@ -12,7 +12,7 @@ describe("clean download filenames", () => {
 
   it("strips UUID prefixes from legacy names", () => {
     expect(cleanDownloadName("0f78e8af-cba9-43e7-946b-07ea882338b5_CHAPTER_ONE.pptx"))
-      .toBe("Chapter_One.pptx");
+      .toBe("RogbaDox_Presentation.pptx");
   });
 
   it("uses a real first-line title", () => {
@@ -21,8 +21,24 @@ describe("clean download filenames", () => {
     expect(safeFileName("My Budget 2026!", "xlsx")).toBe("My_Budget_2026.xlsx");
   });
 
+  it("never turns a placeholder title into a filename", () => {
+    expect(isPlaceholderTitle("[PRESENTATION TITLE]")).toBe(true);
+    expect(isPlaceholderTitle("presentation_Title")).toBe(true);
+    expect(cleanDownloadName("presentation_Title.pptx")).toBe("RogbaDox_Presentation.pptx");
+    expect(safeFileName("[Presentation Title]", "pptx")).toBe("RogbaDox_Presentation.pptx");
+    const title = deriveDocumentTitle(
+      "[PRESENTATION TITLE]\n[Your Name] | today\n[School / Company / Event]",
+      "",
+      fallbackTitleForFormat("pptx"),
+    );
+    expect(title).toBe("RogbaDox Presentation");
+    // An uploaded name still wins over the fallback.
+    expect(deriveDocumentTitle("[PRESENTATION TITLE]\n[Your Name]", "Sleep Disorders Study.docx", fallbackTitleForFormat("pptx")))
+      .toBe("Sleep Disorders Study");
+  });
+
   it("falls back safely", () => {
-    expect(safeFileName("", "pdf")).toBe("Document.pdf");
-    expect(safeFileName("///", "docx")).toBe("Document.docx");
+    expect(safeFileName("", "pdf")).toBe("RogbaDox_Document.pdf");
+    expect(safeFileName("///", "docx")).toBe("RogbaDox_Document.docx");
   });
 });

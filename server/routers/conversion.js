@@ -9,7 +9,7 @@ import { spawn } from "child_process";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { cleanDownloadName, deriveDocumentTitle, safeFileName } from "../../shared/fileName.js";
+import { cleanDownloadName, deriveDocumentTitle, fallbackTitleForFormat, safeFileName } from "../../shared/fileName.js";
 
 // Use process.cwd() (the project root) instead of __dirname here — after
 // the production build bundles this file into dist/index.js, __dirname no
@@ -193,7 +193,7 @@ export const conversionRouter = router({
       options
     } = input;
     const userId = ctx.user?.id ?? null;
-    const title = deriveDocumentTitle(text, rawTitle);
+    const title = deriveDocumentTitle(text, rawTitle, fallbackTitleForFormat(format));
     if (format === "html" || format === "md") {
       const { buildHtmlDocument, buildMarkdownDocument } = await import("../../shared/exporters.js");
       const isHtml = format === "html";
@@ -345,14 +345,14 @@ export const conversionRouter = router({
           const content = isHtml ? buildHtmlDocument(d.text, { ...(options || {}), title: d.title }) : buildMarkdownDocument(d.text, { ...(options || {}), title: d.title });
           const ext = isHtml ? "html" : "md";
           const mime = isHtml ? "text/html" : "text/markdown";
-          const fn = safeFileName(deriveDocumentTitle(d.text, d.title), ext);
+          const fn = safeFileName(deriveDocumentTitle(d.text, d.title, fallbackTitleForFormat(format)), ext);
           const key = `conversions/${userId ?? "guest"}/${crypto.randomUUID()}/${fn}`;
           const { url, inline } = await storagePut(key, Buffer.from(content, "utf-8"), mime);
           const history = await persistToHistory({ userId, format, text: d.text, fileName: fn, url, key, inline, dbUnavailable: Boolean(ctx.user?.dbUnavailable) });
           results.push({ title: d.title, ok: true, url, fileName: fn, ...history });
         } else {
           const cfg = cfgMap[format];
-          const r = await saveGeneratedFile(userId, format, d.text, deriveDocumentTitle(d.text, d.title), cfg.script, cfg.ext, cfg.mime, options || {}, Boolean(ctx.user?.dbUnavailable));
+          const r = await saveGeneratedFile(userId, format, d.text, deriveDocumentTitle(d.text, d.title, fallbackTitleForFormat(format)), cfg.script, cfg.ext, cfg.mime, options || {}, Boolean(ctx.user?.dbUnavailable));
           results.push({ title: d.title, ok: true, url: r.url, fileName: r.fileName, savedToHistory: r.savedToHistory, historyNote: r.historyNote });
         }
       } catch (e) {

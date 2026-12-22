@@ -6,16 +6,18 @@ import { Select, SelectContent, SelectItem } from "@/components/ui/select";
 import { SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Sparkles, Eye, Undo2, FileText } from "lucide-react";
+import { Sparkles, Eye, Undo2, FileText, TriangleAlert } from "lucide-react";
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogFooter, AlertDialogTitle, AlertDialogDescription, AlertDialogAction, AlertDialogCancel } from "@/components/ui/alert-dialog";
 
-export default function SmartFormatPanel({ text, setText, options, setOptions, onTemplateFormatChange }) {
+export default function SmartFormatPanel({ text, setText, options, setOptions, onTemplateFormatChange, uploadedName }) {
   const [tab, setTab] = useState("before");
   const [history, setHistory] = useState([]);
+  const [pendingTemplate, setPendingTemplate] = useState(null);
   const opts = options || {};
   const safeText = text || "";
   const preview = useMemo(() => smartFormatPreview(safeText, { autoHeadings: opts.autoHeadings !== false }), [safeText, opts.autoHeadings]);
   const set = (k, v) => setOptions({ ...opts, [k]: v });
-  const applyTemplate = (id) => {
+  const doApplyTemplate = (id) => {
     if (safeText.trim()) setHistory((h) => [...h.slice(-9), safeText]);
     const starter = getTemplateStarter(id);
     if (starter) setText(starter);
@@ -24,6 +26,19 @@ export default function SmartFormatPanel({ text, setText, options, setOptions, o
     // selected file type to match (PowerPoint for slides, Excel for sheets).
     const outputFormat = DOCUMENT_TEMPLATES[id]?.outputFormat;
     if (outputFormat && onTemplateFormatChange) onTemplateFormatChange(outputFormat);
+  };
+  const applyTemplate = (id) => {
+    const starter = getTemplateStarter(id);
+    // Guardrail: a template starter must never silently wipe uploaded or
+    // typed content (e.g. a thesis replaced by example slides). Switching
+    // between untouched starters needs no warning.
+    const currentStarter = getTemplateStarter(opts.template || "blank");
+    const hasRealContent = safeText.trim().length > 0 && safeText.trim() !== currentStarter.trim();
+    if (starter && hasRealContent) {
+      setPendingTemplate(id);
+      return;
+    }
+    doApplyTemplate(id);
   };
   const undo = () => {
     if (!history.length) return;
@@ -35,7 +50,7 @@ export default function SmartFormatPanel({ text, setText, options, setOptions, o
     setHistory((h) => [...h.slice(-9), safeText]);
     setText(preview.cleaned);
   };
-  return (
+  return (<>
     <div className="rounded-xl border border-border bg-secondary/20 p-4 space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
@@ -114,5 +129,24 @@ export default function SmartFormatPanel({ text, setText, options, setOptions, o
         </Tabs>
       </div>
     </div>
-  );
+      <AlertDialog open={!!pendingTemplate} onOpenChange={(open) => { if (!open) setPendingTemplate(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2"><TriangleAlert className="w-5 h-5 text-amber-500" /> Replace your current content?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Applying the {pendingTemplate ? DOCUMENT_TEMPLATES[pendingTemplate]?.label : ""} layout will replace your current content
+              {uploadedName ? <> from <strong>{uploadedName}</strong></> : ""} ({safeText.trim().length.toLocaleString()} characters) with the template starter text.
+              {pendingTemplate && DOCUMENT_TEMPLATES[pendingTemplate]?.outputFormat ? " Your download format will also switch to match the template." : ""}
+              {" "}You can undo afterwards, but it is safer to keep your content if you only wanted to change the file type in Step 1.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep my content</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { const id = pendingTemplate; setPendingTemplate(null); if (id) doApplyTemplate(id); }}>
+              Replace with template
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+  </>);
 }

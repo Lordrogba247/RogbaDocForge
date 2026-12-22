@@ -5,6 +5,28 @@
 
 const UUID_PREFIX_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[_\-\s]*/i;
 const GENERIC_TITLE_RE = /^(chapter\s+(\w+|one|two|three|four|five|six|seven|eight|nine|ten)|introduction|untitled|document|presentation|abstract|conclusion)$/i;
+// Template placeholder titles must never become a download filename
+// (the presentation_Title.pptx trap).
+const PLACEHOLDER_TITLE_RE = /^(your\s+|full\s+|company\s+|recipient\s+|client\s+|presentation\s+|thesis\s+|document\s+|report\s+)?(title|name)(\s+here)?$|^main\s+point\s*\d*$|^business\s+proposal\s*:\s*title$|^report\s*:\s*title$/i;
+
+export function isPlaceholderTitle(raw) {
+  const t = (raw || "").trim().replace(/^#+\s*/, "");
+  if (!t) return true;
+  if (/\[[^\]]+\]/.test(t)) return true; // any bracketed prompt in the title
+  const plain = t.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  return PLACEHOLDER_TITLE_RE.test(plain) || GENERIC_TITLE_RE.test(plain);
+}
+
+export function fallbackTitleForFormat(format) {
+  return {
+    pptx: "RogbaDox Presentation",
+    xlsx: "RogbaDox Spreadsheet",
+    docx: "RogbaDox Document",
+    pdf: "RogbaDox Document",
+    html: "RogbaDox Document",
+    md: "RogbaDox Document",
+  }[format] || "Document";
+}
 const NOISE_SUFFIX_RE = /[\s_\-]*(corrected|final|copy|edited|revised|updated|new|\(\d+\))$/i;
 
 export function stripUuidPrefix(name) {
@@ -24,39 +46,43 @@ function titleCaseWords(s) {
 export function cleanTitle(raw) {
   let t = stripUuidPrefix((raw || "").trim());
   t = t.replace(/\.[a-z0-9]{2,5}$/i, ""); // drop extension
-  t = t.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  t = t.replace(/[\[\]]/g, " ").replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
   t = t.replace(NOISE_SUFFIX_RE, "").trim();
   if (t && (t === t.toUpperCase() || t === t.toLowerCase())) t = titleCaseWords(t);
   return t;
 }
 
-export function deriveDocumentTitle(text, uploadedName = "") {
+export function deriveDocumentTitle(text, uploadedName = "", fallback = "Document") {
   const lines = (text || "").split("\n").map((l) => l.trim()).filter(Boolean);
   const first = (lines[0] || "").replace(/^#+\s*/, "").substring(0, 100);
-  const fromFile = cleanTitle(uploadedName);
-  if (first && !GENERIC_TITLE_RE.test(first) && first.length > 3) {
+  const fromFile = isPlaceholderTitle(uploadedName) ? "" : cleanTitle(uploadedName);
+  const fallbackTitle = isPlaceholderTitle(fallback) ? "Document" : cleanTitle(fallback);
+  if (first && !isPlaceholderTitle(first) && first.length > 3) {
     // A long first line is body text, not a title; prefer the file name then.
     if (first.split(/\s+/).length <= 14) return cleanTitle(first);
     if (fromFile) return fromFile;
     return cleanTitle(first.split(/\s+/).slice(0, 8).join(" "));
   }
-  // Generic opener like "CHAPTER ONE": look for a real title in next lines,
-  // else use the uploaded file name.
+  // Generic or placeholder opener like "CHAPTER ONE" / "[PRESENTATION TITLE]":
+  // look for a real title in next lines, else the uploaded file name, else
+  // the format fallback (never the placeholder itself).
   for (const line of lines.slice(1, 4)) {
     const cand = line.replace(/^#+\s*/, "");
-    if (cand.length > 8 && cand.split(/\s+/).length <= 14 && !GENERIC_TITLE_RE.test(cand)
-        && !/^\d+(\.\d+)*\s/.test(cand)) {
+    if (cand.length > 8 && cand.split(/\s+/).length <= 14 && !isPlaceholderTitle(cand)
+        && !/^\d+(\.\d+)*\s/.test(cand) && !cand.includes("|")) {
       // Prefer file name when it looks like a fuller document title.
       if (fromFile && fromFile.split(/\s+/).length >= 3) return fromFile;
       return cleanTitle(cand);
     }
   }
-  return fromFile || cleanTitle(first) || "Document";
+  return fromFile || fallbackTitle;
 }
 
 export function safeFileName(title, ext) {
-  const clean = cleanTitle(title) || "Document";
-  const base = clean.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80).replace(/_+$/, "") || "Document";
+  const clean = isPlaceholderTitle(title)
+    ? fallbackTitleForFormat(ext)
+    : cleanTitle(title) || fallbackTitleForFormat(ext);
+  const base = clean.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80).replace(/_+$/, "") || fallbackTitleForFormat(ext).replace(/\s+/g, "_");
   return `${base}.${ext}`;
 }
 
