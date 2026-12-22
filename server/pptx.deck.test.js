@@ -110,3 +110,44 @@ describe("pptx depth modes", () => {
     expect(slides.filter((s) => s.kind === "refs").length).toBe(3);
   });
 });
+
+describe("presentation-ready decks (rushed presenter)", () => {
+  const book = [
+    "COPYRIGHT & USE",
+    "Copyright © 2026 TFA. All rights reserved.",
+    "A NOTE FROM TFA",
+    "Finding the right words is hard. And then comes the familiar question: “What do I say?” That question inspired this toolkit for everyday communication.",
+    "Contents",
+    "07. When you want to ask someone for a recommendation or referral",
+    "45. When you need to correct someone respectfully in a group chat . 54",
+    "SECTION ONE",
+    "MAKING REQUESTS",
+    "Ask clearly and confidently. Make it easy for people to respond to your request.",
+    "01. WHEN YOU NEED TO ASK SOMEONE FOR A FAVOUR",
+    para("Asking"),
+    "SECTION TWO",
+    "FOLLOWING UP",
+    "Keep the conversation moving without becoming a bother to the other person.",
+    "02. When someone has not responded to your message",
+    para("Following up"),
+  ].join("\n");
+
+  it("skips front matter and contents, uses the real book title", () => {
+    const slides = buildDeck(book, "Copyright & Use", { depth: "concise" });
+    expect(slides[0].title).toBe("What do I say?");
+    const titles = slides.map((s) => s.title);
+    expect(titles).not.toContain("Copyright & Use");
+    expect(titles.some((t) => /correct someone respectfully/.test(t))).toBe(false);
+    expect(slides.some((s) => s.kind === "divider" && s.subtitle === "Making Requests")).toBe(true);
+    const outline = slides.find((s) => s.kind === "agenda");
+    expect(outline.bullets).toContain("Making Requests");
+    expect(outline.bullets).toContain("Following Up");
+  });
+
+  it("adds speaker notes so the deck can be presented without editing", () => {
+    const slides = buildDeck(book, "Copyright & Use", { depth: "concise" });
+    const withNotes = slides.filter((s) => s.notes && s.notes.length > 20);
+    expect(withNotes.length).toBeGreaterThanOrEqual(slides.length - 2);
+    expect(slides[slides.length - 1].notes).toMatch(/inviting questions/i);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanDownloadName, deriveDocumentTitle, fallbackTitleForFormat, isPlaceholderTitle, safeFileName } from "./fileName.js";
+import { cleanDownloadName, cleanTitle, deriveDocumentTitle, fallbackTitleForFormat, isPlaceholderTitle, safeFileName } from "./fileName.js";
 
 describe("clean download filenames", () => {
   it("derives title from uploaded thesis filename, not CHAPTER ONE", () => {
@@ -47,5 +47,14 @@ describe("clean download filenames", () => {
   it("falls back safely", () => {
     expect(safeFileName("", "pdf")).toBe("RogbaDox_Document.pdf");
     expect(safeFileName("///", "docx")).toBe("RogbaDox_Document.docx");
+  });
+});
+
+describe("front matter titles", () => {
+  it("never uses copyright/front matter as the document title", () => {
+    expect(deriveDocumentTitle("COPYRIGHT & USE\nCopyright 2026", "WHAT_DO_I_SAY_BY_TFA.._REVIEWED_MANUSCRIPT.pdf"))
+      .toBe("What Do I Say by TFA");
+    expect(isPlaceholderTitle("Copyright & Use")).toBe(true);
+    expect(cleanTitle("2_Copyright_Use")).toBe("Copyright Use");
   });
 });

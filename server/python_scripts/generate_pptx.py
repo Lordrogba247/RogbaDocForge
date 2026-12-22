@@ -28,7 +28,10 @@ DEPTHS = {
 CFG = dict(DEPTHS['standard'])
 SHOW_ICONS = True
 
-CHAPTER_RE = re.compile(r'^chapter\s+([0-9]+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)\b[:\.\-]?\s*(.*)$', re.I)
+CHAPTER_RE = re.compile(r'^(chapter|section)\s+([0-9]+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)\b[:\.\-]?\s*(.*)$', re.I)
+BONUS_RE = re.compile(r'^bonus\s+(section|chapter)\b[:\.\-]?\s*(.*)$', re.I)
+# Front matter never belongs on a title/outline slide for a rushed presenter.
+FRONT_MATTER_RE = re.compile(r'^(copyright(\s*&\s*use)?|contents|table of contents|dedication|acknowledgements?|all rights reserved|isbn.*)$', re.I)
 NUMBERED_RE = re.compile(r'^(\d+(?:\.\d+){0,3})[\.\)\:\-]?\s+(\S.*)$')
 BULLET_RE = re.compile(r'^[-*\u2022]\s+(.*)$')
 FIGURE_RE = re.compile(r'^(figure|fig\.|table)\s+\d', re.I)
@@ -60,6 +63,14 @@ def apply_options(options):
 
 def clean_line(line):
     line = line.replace('\t', ' ').strip()
+    line = re.sub(r'[\uf000-\uf8ff]', ' ', line)      # PDF private-use bullets
+    line = line.replace('[ ]', '✓').replace('☐', '✓').replace('□', '✓')
+    # PDF extraction splits words: "do cument", "Che Cklist", "incl uded"
+    line = re.sub(r'\b(do) (cument)\b', r'\1\2', line, flags=re.I)
+    line = re.sub(r'\b(Che) (Cklist)\b', 'Checklist', line)
+    line = re.sub(r'\b(incl) (uded)\b', r'\1\2', line, flags=re.I)
+    line = re.sub(r'\b(uncom) (fortable)\b', r'\1\2', line, flags=re.I)
+    line = re.sub(r'\b([a-z])([A-Z]{3,})\b', lambda m: m.group(1).upper() + m.group(2).lower(), line)
     line = re.sub(r'\s+', ' ', line)
     line = re.sub(r'\*\*(.*?)\*\*', r'\1', line)
     line = re.sub(r'(?<!\w)\*(.*?)\*(?!\w)', r'\1', line)
@@ -74,13 +85,18 @@ def clean_title(raw):
     t = t.replace('_', ' ')
     if t.isupper() or t.islower():
         small = {'of', 'the', 'and', 'in', 'on', 'for', 'to', 'a', 'an', 'with'}
-        t = ' '.join(w.lower() if i and w.lower() in small else w.capitalize()
-                     for i, w in enumerate(t.split()))
+        def _cap(w, i):
+            bare = re.sub(r'[^A-Za-z]', '', w)
+            if bare in ('TFA','CBT','APA','MLA','AI','IT','UK','USA','PDF','CV','HR','ICT','STEM','ISBN'):
+                return bare + w[len(bare):]  # keep known acronyms only
+            return w.lower() if i and w.lower() in small else w.capitalize()
+        t = ' '.join(_cap(w, i) for i, w in enumerate(t.split()))
     # Grammar/shortening fixes seen in real documents
+    t = re.sub(r'^([A-Z]{3,})(\s+—)', lambda m: m.group(1).capitalize() + m.group(2), t)
     t = re.sub(r'^Pathophysiological of\b', 'Pathophysiology of', t)
     t = re.sub(r'\s+Underlying\s+', ' — ', t)
-    if len(t) > 52:
-        cut = t[:52]
+    if len(t) > 68:
+        cut = t[:68]
         for sep in (' — ', ': ', ' and ', ', '):
             i = cut.rfind(sep)
             if i > 26:
@@ -88,6 +104,8 @@ def clean_title(raw):
                 break
         else:
             t = cut.rsplit(' ', 1)[0]
+    # Never end a slide title mid-thought ("...that you'll", "...document or")
+    t = re.sub(r'\s+(and|or|to|the|a|an|that|you\'ll|you|your|for|with|of|in|on)$', '', t, flags=re.I)
     return t.strip(' .:-—')
 
 
@@ -105,9 +123,13 @@ def classify(line):
     if m:
         lvl = len(m.group(1))
         return ('chapter' if lvl == 1 else 'heading', lvl, m.group(2).strip())
-    m = CHAPTER_RE.match(line)
+    m = CHAPTER_RE.match(line) or BONUS_RE.match(line)
     if m and len(line) <= 80:
         return ('chapter', 1, line)
+    if FRONT_MATTER_RE.match(line):
+        return ('frontmatter', 1, line)
+    if re.search(r'\.{4,}', line):  # contents dot leaders leaked into body
+        return ('skip', 0, '')
     if FIGURE_RE.match(line) or CITATION_ONLY_RE.match(line):
         return ('skip', 0, '')
     m = BULLET_RE.match(line)
@@ -132,6 +154,7 @@ def parse_sections(text):
     chapter = chapters[0]
     section = None
     pending_subtitle = False
+    skipping_front = False
 
     def new_section(title, level):
         nonlocal section
@@ -145,10 +168,22 @@ def parse_sections(text):
         kind, level, txt = classify(line)
         if kind == 'skip':
             continue
+        if kind == 'frontmatter':
+            # Drop copyright/contents entirely; resume at next real heading.
+            skipping_front = True
+            section = None
+            continue
+        if skipping_front:
+            # Contents entries look like numbered headings; only a chapter
+            # or an ALL-CAPS heading ends front matter.
+            if kind == 'chapter' or (kind == 'heading' and is_all_caps_heading(line)):
+                skipping_front = False
+            else:
+                continue
         if kind == 'chapter':
             m = CHAPTER_RE.match(txt)
-            label = f"Chapter {m.group(1).title()}" if m else clean_title(txt)
-            chapter = {'title': label, 'subtitle': clean_title(m.group(2)) if m and m.group(2) else '',
+            label = f"{m.group(1).title()} {m.group(2).title()}" if m else clean_title(txt)
+            chapter = {'title': label, 'subtitle': clean_title(m.group(3)) if m and m.group(3) else '',
                        'sections': []}
             chapters.append(chapter)
             section = None
@@ -158,6 +193,7 @@ def parse_sections(text):
             pending_subtitle = False
             if kind == 'heading' and is_all_caps_heading(line):
                 chapter['subtitle'] = clean_title(txt)
+                new_section(txt, 2)  # chapter intro text lives here
                 continue
         if kind == 'heading':
             if level >= 4 and section is not None and section['level'] < 4:
@@ -206,6 +242,8 @@ def shorten_citations(s):
 def trim_bullet(s, limit=None):
     limit = limit or CFG['bullet_chars']
     s = shorten_citations(s).strip(' ;,')
+    if s and s[0].islower():
+        s = s[0].upper() + s[1:]
     if len(s) <= limit:
         return s
     # Keep trailing short citation if present
@@ -288,7 +326,7 @@ def section_bullets(section, budget=None):
     bullets = []
     for lead, group in section_groups(section):
         for i, b in enumerate(group):
-            if lead and i == 0 and not b.lower().startswith(lead.lower()[:18]):
+            if lead and i == 0 and lead.lower() not in (section['title'] or '').lower() and not b.lower().startswith(lead.lower()[:18]):
                 b = trim_bullet(f"{lead}: {b[0].lower() + b[1:]}")
             bullets.append(b)
     return bullets[:budget]
@@ -353,9 +391,29 @@ def outline_rows(chapters):
         topics = [clean_title(s['title']) for s in c['sections']
                   if s['title'] and not is_references(s)]
         label = c['subtitle'] or c['title']
+        if FRONT_MATTER_RE.match(label):
+            continue
+        # Clean outline: part names only, like a presenter would show.
+        # Detail topics only for academic chapters with short topic titles.
         detail = ', '.join(t.lower() for t in topics[:3])
-        rows.append(f"{label}: {detail}" if detail and label.lower() not in detail else label)
-    return rows[:6]
+        if detail and len(detail) <= 70 and label.lower() not in detail:
+            rows.append(f"{label}: {detail}")
+        else:
+            rows.append(label)
+    return rows[:7]
+
+
+def section_notes(section, limit=1400):
+    """Fuller source text as speaker notes, so a rushed presenter can
+    present from Presenter View without editing the deck first."""
+    parts = []
+    for kind, txt in section['items']:
+        if kind == 'subhead':
+            parts.append(clean_title(txt) + ':')
+        elif len(txt.strip()) > 15:
+            parts.append(txt.strip())
+    notes = '\n\n'.join(parts)
+    return notes[:limit].rsplit(' ', 1)[0] + ('…' if len(notes) > limit else '')
 
 
 def build_deck(text, title, options=None):
@@ -364,13 +422,23 @@ def build_deck(text, title, options=None):
     sections = [s for c in chapters for s in c['sections'] if s['items']]
 
     deck_title = clean_title(title or '')
-    if not deck_title or len(deck_title) < 4 or CHAPTER_RE.match(deck_title):
-        for l in [clean_line(x) for x in text.split('\n') if clean_line(x)][:3]:
-            if not CHAPTER_RE.match(l) and len(l) > 8:
-                deck_title = clean_title(l)
-                break
+    if (not deck_title or len(deck_title) < 4 or CHAPTER_RE.match(deck_title)
+            or FRONT_MATTER_RE.match(deck_title)):
+        deck_title = ''
+        # Real title often quoted in front matter: “What do I say?”
+        m = re.search(r'[“"]([A-Z][^”"]{3,60}\?)[”"]', text[:8000])
+        if m:
+            deck_title = clean_title(m.group(1).rstrip('?')) + '?'
+        else:
+            for l in [clean_line(x) for x in text.split('\n') if clean_line(x)][:6]:
+                if (not CHAPTER_RE.match(l) and not FRONT_MATTER_RE.match(l)
+                        and len(l) > 8 and len(l.split()) <= 12):
+                    deck_title = clean_title(l)
+                    break
     deck_title = deck_title or 'Presentation'
-    subtitle = 'Seminar Presentation' if re.search(r'seminar|thesis|chapter', text[:4000], re.I) else 'Presentation'
+    subtitle = ('Seminar Presentation' if re.search(r'seminar|thesis|chapter', text[:4000], re.I)
+                else 'A Practical Communication Toolkit' if re.search(r'toolkit', text[:6000], re.I)
+                else 'Presentation')
     slides = [{'kind': 'title', 'title': deck_title, 'subtitle': subtitle}]
 
     rows = outline_rows(chapters)
@@ -401,10 +469,12 @@ def build_deck(text, title, options=None):
                 if is_references(s):
                     if pending:
                         slides.append({'kind': 'content', 'title': pending[0],
-                                       'bullets': pending[1]})
+                                       'bullets': pending[1], 'notes': pending[2]})
                         pending = None
                     slides.extend(reference_slides(s))
                     continue
+                if not s['title'] and len(section_bullets(s)) <= 2:
+                    continue  # stray untitled fragment, not a slide
                 s_title = clean_title(s['title'] or deck_title)
                 norm = re.sub(r'[^a-z]', '', s_title.lower().replace('behaviour','behavior'))
                 if norm in seen_titles:
@@ -435,19 +505,45 @@ def build_deck(text, title, options=None):
                 bullets = section_bullets(s)
                 if not bullets:
                     continue
-                if CFG['merge_tiny'] and len(bullets) <= CFG['merge_tiny'] and pending is None:
-                    pending = (s_title, bullets)
+                if c['subtitle'] and s_title.lower() == c['subtitle'].lower():
+                    if depth == 'concise':
+                        if slides and slides[-1]['kind'] == 'divider':
+                            slides[-1]['notes'] = section_notes(s)
+                        continue
+                    for i, chunk in enumerate(chunk_bullets(bullets)):
+                        slides.append({'kind': 'content',
+                                       'title': s_title if i == 0 else f"{s_title} (continued)",
+                                       'bullets': chunk, 'notes': section_notes(s)})
+                    continue
+                if CFG['merge_tiny'] and len(bullets) <= CFG['merge_tiny']:
+                    if pending is None:
+                        pending = (s_title, list(bullets), section_notes(s))
+                        continue
+                    # Keep accumulating tiny neighbours into one slide
+                    lead_bullets = [trim_bullet(f"{s_title}: {bullets[0][0].lower() + bullets[0][1:]}")] + bullets[1:]
+                    pending = (pending[0], pending[1] + lead_bullets,
+                               (pending[2] + '\n\n' + section_notes(s)).strip())
+                    if len(pending[1]) < 3:
+                        continue
+                    slides.append({'kind': 'content', 'title': pending[0],
+                                   'bullets': pending[1][:CFG['bullets_per_slide']],
+                                   'notes': pending[2]})
+                    pending = None
                     continue
                 if pending:
                     merged_title = pending[0] if len(pending[1]) >= len(bullets) else s_title
-                    bullets = [trim_bullet(f"{pending[0]}: {pending[1][0][0].lower() + pending[1][0][1:]}")] + bullets
+                    first = pending[1][0]
+                    lead = '' if (merged_title == pending[0]
+                                  or first.lower().startswith(pending[0].lower()[:20])) else pending[0] + ': '
+                    bullets = [trim_bullet(lead + (first[0].lower() + first[1:] if lead else first))] + bullets
                     s_title, pending = merged_title, None
                 chunks = chunk_bullets(bullets)
                 for i, chunk in enumerate(chunks):
                     kind = 'cards' if (len(chunk) == 4 and all(len(b) < 170 for b in chunk)) else 'content'
                     slides.append({'kind': kind,
                                    'title': s_title if i == 0 else f"{s_title} (continued)",
-                                   'bullets': chunk})
+                                   'bullets': chunk,
+                                   'notes': section_notes(s) if i == 0 else ''})
                 # Aim slide right after the introduction/background
                 if not aim_done and depth != 'concise' and re.search(
                         r'background|introduction', s_title, re.I):
@@ -467,10 +563,22 @@ def build_deck(text, title, options=None):
                     aim_done = True
             if pending:
                 slides.append({'kind': 'content', 'title': pending[0],
-                               'bullets': pending[1]})
+                               'bullets': pending[1], 'notes': pending[2]})
 
     slides.append({'kind': 'closing', 'title': 'Thank You',
-                   'subtitle': 'Questions & Discussion'})
+                   'subtitle': 'Questions & Discussion',
+                   'notes': f"Close by inviting questions on {deck_title}. "
+                            "Thank the audience for their time and attention."})
+    # Presenter notes for structural slides too
+    for sl in slides:
+        if sl['kind'] == 'title':
+            sl.setdefault('notes', f"Welcome everyone. This presentation covers {deck_title}.")
+        elif sl['kind'] == 'agenda':
+            sl.setdefault('notes', 'Walk through the outline briefly so the audience knows what to expect: '
+                                   + '; '.join(sl.get('bullets', [])) + '.')
+        elif sl['kind'] == 'divider':
+            sl.setdefault('notes', f"New section: {sl.get('subtitle') or sl['title']}. "
+                                   "Pause briefly before moving on.")
     return slides
 
 
@@ -836,8 +944,11 @@ def render(slides, output_path):
         shape(slide, MSO_SHAPE.RECTANGLE, Inches(0.57), Inches(1.18),
               Inches(0.75), Inches(0.055), TEAL)
 
+    total = len(slides)
     for idx, s in enumerate(slides, 1):
         slide = prs.slides.add_slide(blank)
+        if s.get('notes'):
+            slide.notes_slide.notes_text_frame.text = s['notes']
         kind = s['kind']
         bullets = s.get('bullets', [])
 
@@ -909,6 +1020,18 @@ def render(slides, output_path):
                            Inches(0.62), pick_icon('', [b], kind, fallback_title=s['title']), accent)
                 bullet_text(slide, Inches(1.78), y + Inches(0.08),
                             sw - Inches(2.65), Inches(row_h - 0.16), b, size)
+
+    # Slide numbers + progress bar on every slide except the title, so a
+    # presenter always knows where they are in a long deck.
+    for idx, slide in enumerate(prs.slides, 1):
+        if idx == 1:
+            continue
+        dark = slides[idx - 1]['kind'] in ('title', 'divider', 'closing')
+        textbox(slide, sw - Inches(1.35), sh - Inches(0.42), Inches(0.85),
+                Inches(0.3), f"{idx} / {total}", 11,
+                rgb=(0x9F, 0xD8, 0xDD) if dark else MUTED, align=PP_ALIGN.RIGHT)
+        shape(slide, MSO_SHAPE.RECTANGLE, Inches(0), sh - Inches(0.07),
+              sw * idx / total, Inches(0.07), TEAL)
 
     prs.save(output_path)
 
