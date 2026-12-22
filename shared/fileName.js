@@ -1,10 +1,10 @@
 // Clean, human download filenames that correlate with the document.
 // Never expose UUID/hash prefixes to the user: storage keys keep a unique
 // id in a folder segment, but the file basename and download name are clean,
-// e.g. Behavioral_Effects_of_Sleep_Disorders.pptx
+// e.g. "Behavioral Effects of Sleep Disorders.pptx" (spaces, no underscores)
 
 const UUID_PREFIX_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[_\-\s]*/i;
-const GENERIC_TITLE_RE = /^(chapter\s+(\w+|one|two|three|four|five|six|seven|eight|nine|ten)|introduction|untitled|document|presentation|abstract|conclusion|copyright(\s*&\s*use)?|contents|table of contents|dedication|acknowledgements?|all rights reserved)$/i;
+const GENERIC_TITLE_RE = /^(chapter\s+(\w+|one|two|three|four|five|six|seven|eight|nine|ten)|introduction|untitled|document|presentation|abstract|conclusion|copyright(\s*(&|and)?\s*use)?|contents|table of contents|dedication|acknowledgements?|all rights reserved)$/i;
 // Template placeholder titles must never become a download filename
 // (the presentation_Title.pptx trap).
 const PLACEHOLDER_TITLE_RE = /^(your\s+|full\s+|company\s+|recipient\s+|client\s+|presentation\s+|thesis\s+|document\s+|report\s+)?(title|name)(\s+here)?$|^main\s+point\s*\d*$|^business\s+proposal\s*:\s*title$|^report\s*:\s*title$/i;
@@ -13,8 +13,14 @@ export function isPlaceholderTitle(raw) {
   const t = (raw || "").trim().replace(/^#+\s*/, "");
   if (!t) return true;
   if (/\[[^\]]+\]/.test(t)) return true; // any bracketed prompt in the title
-  const plain = t.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-  return PLACEHOLDER_TITLE_RE.test(plain) || GENERIC_TITLE_RE.test(plain);
+  // Normalise away page/section numbering and file extensions so front
+  // matter like "2_Copyright_Use.docx" or "2 Copyright & Use" is still
+  // recognised as generic, not mistaken for a real document title.
+  const plain = t.replace(/\.[a-z0-9]{2,5}$/i, "")
+    .replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/^\d+[\s.]+/, "").trim();
+  return PLACEHOLDER_TITLE_RE.test(plain) || GENERIC_TITLE_RE.test(plain)
+    || /^copyright\s*(©|\(c\)|\d{4}\b)/i.test(plain);
 }
 
 export function fallbackTitleForFormat(format) {
@@ -54,13 +60,35 @@ export function cleanTitle(raw) {
   return t;
 }
 
+// Real book titles are often quoted in front matter, e.g. the familiar
+// question: “What do I say?” Mirror the deck builder so the download
+// filename matches the title slide instead of falling back to generic.
+function quotedTitleFromText(text) {
+  const head = (text || "").slice(0, 8000);
+  const m = head.match(/[“"]([A-Z][^”"]{3,60}\?)[”"]/);
+  if (!m) return "";
+  let title = cleanTitle(m[1].replace(/\?$/, ""));
+  const author = head.match(/copyright\s*(?:©|\(c\))?\s*\d{4}\s+([A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*){0,2})\s*[.\n]/i);
+  if (author && !/all rights/i.test(author[1])) {
+    title = `${title} by ${cleanTitle(author[1])}`;
+  }
+  return title;
+}
+
 export function deriveDocumentTitle(text, uploadedName = "", fallback = "Document") {
   const lines = (text || "").split("\n").map((l) => l.trim()).filter(Boolean);
   const first = (lines[0] || "").replace(/^#+\s*/, "").substring(0, 100);
-  const fromFile = isPlaceholderTitle(uploadedName) ? "" : cleanTitle(uploadedName);
+  const cleanedFile = isPlaceholderTitle(uploadedName) ? "" : cleanTitle(uploadedName);
+  // A cleaned name can still be generic ("2_Copyright_Use" -> "Copyright
+  // Use"); never let that win, it later collapses to the format fallback.
+  const fromFile = cleanedFile && !isPlaceholderTitle(cleanedFile) ? cleanedFile : "";
   // Front matter opener (Copyright & Use, Contents...) is never the title:
-  // the uploaded file name usually carries the real book/document title.
-  if (first && GENERIC_TITLE_RE.test(first.replace(/[_-]+/g, " ").trim()) && fromFile) return fromFile;
+  // the uploaded file name usually carries the real book/document title,
+  // otherwise the quoted title in the front matter does.
+  if (first && isPlaceholderTitle(first)) {
+    const quoted = quotedTitleFromText(text);
+    if (fromFile || quoted) return fromFile || quoted;
+  }
   const fallbackTitle = isPlaceholderTitle(fallback) ? "Document" : cleanTitle(fallback);
   if (first && !isPlaceholderTitle(first) && first.length > 3) {
     // A long first line is body text, not a title; prefer the file name then.
@@ -83,11 +111,27 @@ export function deriveDocumentTitle(text, uploadedName = "", fallback = "Documen
   return fromFile || fallbackTitle;
 }
 
+function displayTitleCase(s) {
+  const small = new Set(["of", "the", "and", "in", "on", "for", "to", "a", "an", "with", "by"]);
+  return s.split(/\s+/).filter(Boolean).map((w, i) => {
+    if (/^(CBT|APA|MLA|AI|IT|UK|USA|PDF|CV|HR|ICT|STEM|TFA)$/.test(w)) return w;
+    const lower = w.toLowerCase();
+    if (i > 0 && small.has(lower)) return lower;
+    // Preserve intentional mixed case (RogbaDox, PhishStrike); title-case
+    // plain lower/upper words so "What do I say" -> "What Do I Say".
+    if (w !== lower && w !== w.toUpperCase()) return w;
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
+  }).join(" ");
+}
+
 export function safeFileName(title, ext) {
   const clean = isPlaceholderTitle(title)
     ? fallbackTitleForFormat(ext)
     : cleanTitle(title) || fallbackTitleForFormat(ext);
-  const base = clean.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80).replace(/_+$/, "") || fallbackTitleForFormat(ext).replace(/\s+/g, "_");
+  // Spaces, never underscores: strip filesystem-unsafe characters, keep
+  // a readable spaced name. Storage URLs percent-encode the spaces.
+  const base = displayTitleCase(clean.replace(/[^a-zA-Z0-9]+/g, " ").replace(/\s+/g, " ").trim())
+    .slice(0, 80).trim() || fallbackTitleForFormat(ext);
   return `${base}.${ext}`;
 }
 

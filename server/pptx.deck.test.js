@@ -85,6 +85,28 @@ describe("pptx icons", () => {
   });
 });
 
+describe("pptx title artwork geometry", () => {
+  it("keeps layered circles fully inside the slide, never clipped", () => {
+    const script = path.join(process.cwd(), "server/python_scripts/generate_pptx.py");
+    const code = [
+      "import sys",
+      `sys.path.insert(0, ${JSON.stringify(path.dirname(script))})`,
+      "from generate_pptx import TITLE_ART",
+      "SW, SH = 13.333, 7.5",
+      "centres = []",
+      "for name, (x, y, d) in TITLE_ART.items():",
+      "    assert x >= 0.4 and y >= 0.4, (name, x, y)",
+      "    assert x + d <= SW - 0.4, (name, x + d)  # right margin, no clipping",
+      "    assert y + d <= SH - 0.4, (name, y + d)",
+      "    centres.append((x + d / 2, y + d / 2))",
+      "assert len({(round(cx, 3), round(cy, 3)) for cx, cy in centres}) == 1  # concentric",
+      "print('artwork ok')",
+    ].join("\n");
+    const out = execFileSync("python3", ["-c", code], { encoding: "utf-8" });
+    expect(out).toContain("artwork ok");
+  });
+});
+
 describe("pptx depth modes", () => {
   const doc = () => {
     const lines = ["CHAPTER ONE", "INTRODUCTION", "1.1 Background of the Study", para("Sleep"), para("Rest"),

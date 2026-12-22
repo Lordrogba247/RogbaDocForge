@@ -851,6 +851,15 @@ INK = (0x1F, 0x29, 0x37)
 MUTED = (0x6B, 0x72, 0x80)
 WHITE = (0xFF, 0xFF, 0xFF)
 # (accent, tint) pairs cycled per row
+# Title/divider/closing artwork geometry in inches on the 13.333x7.5
+# slide: concentric circles fully inside the page with a 0.55" right
+# margin (the old 4.9x5.4 ellipse ran 0.55" past the right edge and
+# looked clipped in PowerPoint).
+TITLE_ART = {
+    'outer': (8.883, 1.8, 3.9),    # x, y, diameter; right edge 12.783
+    'inner': (9.333, 2.25, 3.0),   # concentric with outer
+    'icon': (10.083, 3.0, 1.5),    # centred in inner circle
+}
 ROW_STYLES = [
     ((0x0E, 0x7C, 0x86), (0xE6, 0xF2, 0xF1)),
     ((0x3B, 0x5B, 0xDB), (0xE8, 0xEC, 0xFA)),
@@ -954,21 +963,25 @@ def render(slides, output_path):
 
         if kind in ('title', 'divider', 'closing'):
             bg(slide, NAVY)
-            # Layered circles right, icon centre (benchmark motif)
-            shape(slide, MSO_SHAPE.OVAL, sw - Inches(4.35), Inches(1.05),
-                  Inches(4.9), Inches(5.4), (0x0C, 0x5A, 0x66))
-            shape(slide, MSO_SHAPE.OVAL, sw - Inches(3.85), Inches(1.75),
-                  Inches(3.6), Inches(3.6), (0x2F, 0x5F, 0xC4))
+            # Layered circles right, icon centre (benchmark motif),
+            # fully inside the slide with margin, never clipped.
+            ox, oy, od = TITLE_ART['outer']
+            ix, iy, idd = TITLE_ART['inner']
+            shape(slide, MSO_SHAPE.OVAL, Inches(ox), Inches(oy),
+                  Inches(od), Inches(od), (0x0C, 0x5A, 0x66))
+            shape(slide, MSO_SHAPE.OVAL, Inches(ix), Inches(iy),
+                  Inches(idd), Inches(idd), (0x2F, 0x5F, 0xC4))
             if SHOW_ICONS:
                 icon = pick_icon(s['title'] + ' ' + s.get('subtitle', ''), None, kind)
+                gx, gy, gd = TITLE_ART['icon']
                 slide.shapes.add_picture(draw_icon_png(icon),
-                                         sw - Inches(2.95), Inches(2.65),
-                                         Inches(1.8), Inches(1.8))
-            textbox(slide, Inches(0.65), Inches(2.35), Inches(8.2), Inches(1.9),
+                                         Inches(gx), Inches(gy),
+                                         Inches(gd), Inches(gd))
+            textbox(slide, Inches(0.65), Inches(2.35), Inches(7.9), Inches(1.9),
                     s['title'], 40 if len(s['title']) < 55 else 33,
                     bold=True, rgb=WHITE, anchor=MSO_ANCHOR.MIDDLE)
             if s.get('subtitle'):
-                textbox(slide, Inches(0.65), Inches(4.35), Inches(8.2), Inches(0.6),
+                textbox(slide, Inches(0.65), Inches(4.35), Inches(7.9), Inches(0.6),
                         s['subtitle'], 18, rgb=(0x9F, 0xD8, 0xDD))
 
         elif kind == 'refs':

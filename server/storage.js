@@ -22,6 +22,12 @@ function normalizeKey(relKey) {
   return relKey.replace(/^\/+/, "");
 }
 
+// Download names use spaces ("What Do I Say by TFA.pptx"), so storage
+// keys do too. Keys are fine with spaces; URLs must percent-encode them.
+function encodeUrlSpaces(url) {
+  return (url || "").replace(/ /g, "%20");
+}
+
 /**
  * Upload a file's contents and return its key + a public URL.
  * @example
@@ -52,8 +58,8 @@ export async function storagePut(relKey, data, contentType = "application/octet-
   // the browser saves the clean document name instead of the storage path.
   const downloadName = key.split("/").pop();
   const url = downloadName
-    ? `${publicUrlData.publicUrl}?download=${encodeURIComponent(downloadName)}`
-    : publicUrlData.publicUrl;
+    ? `${encodeUrlSpaces(publicUrlData.publicUrl)}?download=${encodeURIComponent(downloadName)}`
+    : encodeUrlSpaces(publicUrlData.publicUrl);
   return {
     key,
     url,
@@ -68,7 +74,7 @@ export async function storageGet(relKey) {
   const { data: publicUrlData } = supabase.storage.from(BUCKET).getPublicUrl(key);
   return {
     key,
-    url: publicUrlData.publicUrl
+    url: encodeUrlSpaces(publicUrlData.publicUrl)
   };
 }
 
@@ -80,5 +86,5 @@ export async function storageGetSignedUrl(relKey) {
   if (error) {
     throw new Error(`Storage signed URL failed: ${error.message}`);
   }
-  return data.signedUrl;
+  return encodeUrlSpaces(data.signedUrl);
 }
