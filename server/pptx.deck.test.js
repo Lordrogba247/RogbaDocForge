@@ -8,7 +8,7 @@ import path from "node:path";
 // lines) used to become a 2-slide deck with the whole document crammed
 // onto one slide. build_deck must split by chapter/section headings and
 // cap bullets per slide. Pure-python logic, no python-pptx needed here.
-function buildDeck(text, title = "CHAPTER ONE") {
+function buildDeck(text, title = "CHAPTER ONE", options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pptx-test-"));
   const input = path.join(dir, "input.txt");
   fs.writeFileSync(input, text);
@@ -18,7 +18,7 @@ function buildDeck(text, title = "CHAPTER ONE") {
     `sys.path.insert(0, ${JSON.stringify(path.dirname(script))})`,
     "from generate_pptx import build_deck",
     `text = open(${JSON.stringify(input)}, encoding='utf-8').read()`,
-    `print(json.dumps(build_deck(text, ${JSON.stringify(title)})))`,
+    `print(json.dumps(build_deck(text, ${JSON.stringify(title)}, ${JSON.stringify(options)})))`,
   ].join("\n");
   const out = execFileSync("python3", ["-c", code], { encoding: "utf-8" });
   return JSON.parse(out);
@@ -37,7 +37,7 @@ describe("pptx deck building", () => {
     }
     lines.push("CHAPTER TWO", "LITERATURE REVIEW", "2.7 Major Types", "2.7.1 Insomnia Disorder", para("Insomnia"));
     const slides = buildDeck(lines.join("\n"));
-    expect(slides.length).toBeGreaterThanOrEqual(10);
+    expect(slides.length).toBeGreaterThanOrEqual(7); // tiny near-duplicate sections merge
     expect(slides[0].kind).toBe("title");
     expect(slides.some((s) => s.kind === "agenda")).toBe(true);
     expect(slides.some((s) => s.kind === "divider")).toBe(true);
@@ -45,7 +45,7 @@ describe("pptx deck building", () => {
     for (const s of slides) {
       const bullets = s.bullets || [];
       expect(bullets.length).toBeLessThanOrEqual(5);
-      for (const b of bullets) expect(b.length).toBeLessThanOrEqual(185);
+      for (const b of bullets) expect(b.length).toBeLessThanOrEqual(215);
     }
   });
 
@@ -77,5 +77,31 @@ describe("pptx icons", () => {
     ].join("\n");
     const out = execFileSync("python3", ["-c", code], { encoding: "utf-8" });
     expect(out).toContain("icons ok");
+  });
+});
+
+describe("pptx depth modes", () => {
+  const doc = () => {
+    const lines = ["CHAPTER ONE", "INTRODUCTION", "1.1 Background of the Study", para("Sleep"), para("Rest"),
+      "The aim of this seminar is to examine sleep effects on behaviour and health."];
+    for (let i = 1; i <= 8; i++) lines.push(`2.${i} Topic Number ${i}`, para(`Topic ${i}`), para(`Aspect ${i}`), para(`Factor ${i}`));
+    lines.push("REFERENCES");
+    for (let i = 1; i <= 21; i++) lines.push(`Author${i}, A. (202${i % 5}). A study of sleep topic ${i}. Journal of Sleep, ${i}, 1-9.`);
+    return lines.join("\n");
+  };
+  it("expatiated is fuller than concise, with full paginated references", () => {
+    const concise = buildDeck(doc(), "Sleep Study (corrected)", { depth: "concise" });
+    const exp = buildDeck(doc(), "Sleep Study (corrected)", { depth: "expatiated" });
+    expect(exp.length).toBeGreaterThan(concise.length);
+    expect(exp[0].title).toBe("Sleep Study");
+    expect(exp.some((s) => s.title === "Aim of the Seminar")).toBe(true);
+    expect(exp.filter((s) => s.kind === "refs").length).toBe(3);
+    expect(concise.some((s) => s.title === "Selected References")).toBe(true);
+    // clean short titles: no numbering
+    for (const s of exp) expect(s.title).not.toMatch(/^\d+\.\d+/);
+  });
+  it("free-text instruction can request expatiation", () => {
+    const slides = buildDeck(doc(), "Sleep Study", { instruction: "expatiate and add more details and icons" });
+    expect(slides.filter((s) => s.kind === "refs").length).toBe(3);
   });
 });

@@ -1,32 +1,61 @@
 #!/usr/bin/env python3
-"""Generate a proper PowerPoint deck from text / long documents.
+"""Generate a polished PowerPoint deck from text / long documents.
 
-Old behaviour: split on blank lines only, so an uploaded .docx (one
-paragraph per line, no blank lines) became ONE slide with the whole
-document crammed on it.
-
-New behaviour:
-- Parse structure line-by-line: chapters, numbered headings (1.1, 2.7.1),
-  markdown headings, all-caps headings, bullets, body paragraphs.
-- One content slide per section (continuation slides on overflow),
-  chapter divider slides, title slide, agenda from chapters/major
-  headings, closing slide.
-- Long paragraphs are summarised extractively: best sentences picked,
-  citations stripped, bullets capped in count and length so nothing
-  overflows the slide.
-- 16:9, consistent theme, footer + slide numbers, readable sizes.
+Benchmarked against high-quality AI-made decks: neat/subtle design,
+tinted row cards with icon badges, short clean titles, fuller sentences
+with short citations, chapter dividers, outline, aim slide, full
+paginated references, and a user-controlled depth:
+  concise    - fewer, shorter bullets, tiny sections merged
+  standard   - balanced deck, full references
+  expatiated - more detail: more bullets, dense sections split,
+               subsections promoted, full references
+A free-text instruction ("expatiate and add more details", "keep it
+brief", "no icons"...) is also honoured.
 """
 import sys, os, re, json
 
-MAX_BULLETS = 5
-MAX_BULLET_CHARS = 175
-MAX_SLIDE_CHARS = 820
+DEPTHS = {
+    'concise':    dict(bullets_per_slide=4, bullet_chars=150, slide_chars=560,
+                       section_budget=4, per_paragraph=1, refs_per_slide=0,
+                       dividers=True, merge_tiny=2),
+    'standard':   dict(bullets_per_slide=5, bullet_chars=200, slide_chars=900,
+                       section_budget=5, per_paragraph=1, refs_per_slide=7,
+                       dividers=True, merge_tiny=1),
+    'expatiated': dict(bullets_per_slide=5, bullet_chars=240, slide_chars=1050,
+                       section_budget=6, per_paragraph=2, refs_per_slide=7,
+                       dividers=True, merge_tiny=1),
+}
+CFG = dict(DEPTHS['standard'])
+SHOW_ICONS = True
 
 CHAPTER_RE = re.compile(r'^chapter\s+([0-9]+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)\b[:\.\-]?\s*(.*)$', re.I)
 NUMBERED_RE = re.compile(r'^(\d+(?:\.\d+){0,3})[\.\)\:\-]?\s+(\S.*)$')
 BULLET_RE = re.compile(r'^[-*\u2022]\s+(.*)$')
 FIGURE_RE = re.compile(r'^(figure|fig\.|table)\s+\d', re.I)
 CITATION_ONLY_RE = re.compile(r'^\([^)]{0,80}\)\.?$')
+NOISE_RE = re.compile(r'[\s_\-]*\(?(corrected|final|copy|edited|revised|updated|new)\)?$', re.I)
+
+
+def apply_options(options):
+    """Depth + free-text instruction -> config. Returns depth name."""
+    global CFG, SHOW_ICONS
+    options = options or {}
+    depth = str(options.get('depth') or 'standard').lower()
+    if depth not in DEPTHS:
+        depth = 'standard'
+    instruction = str(options.get('instruction') or '').lower()
+    if re.search(r'expatiat|expand|more detail|detailed|elaborat|in depth|comprehensive', instruction):
+        depth = 'expatiated'
+    elif re.search(r'\bbrief\b|concise|short|summary only|few slides', instruction):
+        depth = 'concise'
+    if re.search(r'no icons|without icons|plain', instruction):
+        SHOW_ICONS = False
+    CFG = dict(DEPTHS[depth])
+    if re.search(r'full references|all references', instruction):
+        CFG['refs_per_slide'] = CFG['refs_per_slide'] or 6
+    if re.search(r'selected references|few references', instruction):
+        CFG['refs_per_slide'] = 0
+    return depth
 
 
 def clean_line(line):
@@ -37,15 +66,39 @@ def clean_line(line):
     return line.strip()
 
 
+def clean_title(raw):
+    t = clean_line(raw or '')
+    t = re.sub(r'^\d+(\.\d+)*[\.\)\:\-]?\s+', '', t)          # strip numbering
+    t = re.sub(r'^#+\s*', '', t)
+    t = NOISE_RE.sub('', t).strip(' _-()')
+    t = t.replace('_', ' ')
+    if t.isupper() or t.islower():
+        small = {'of', 'the', 'and', 'in', 'on', 'for', 'to', 'a', 'an', 'with'}
+        t = ' '.join(w.lower() if i and w.lower() in small else w.capitalize()
+                     for i, w in enumerate(t.split()))
+    # Grammar/shortening fixes seen in real documents
+    t = re.sub(r'^Pathophysiological of\b', 'Pathophysiology of', t)
+    t = re.sub(r'\s+Underlying\s+', ' — ', t)
+    if len(t) > 52:
+        cut = t[:52]
+        for sep in (' — ', ': ', ' and ', ', '):
+            i = cut.rfind(sep)
+            if i > 26:
+                t = cut[:i]
+                break
+        else:
+            t = cut.rsplit(' ', 1)[0]
+    return t.strip(' .:-—')
+
+
 def is_all_caps_heading(line):
     letters = re.sub(r'[^A-Za-z]', '', line)
     return (len(letters) >= 3 and letters == letters.upper()
-            and len(line) <= 70 and len(line.split()) <= 9
+            and len(line) <= 80 and len(line.split()) <= 10
             and not line.endswith(('.', ',', ';')))
 
 
 def classify(line):
-    """Return (kind, level, text). kind: chapter|heading|bullet|body|skip"""
     if not line:
         return ('skip', 0, '')
     m = re.match(r'^(#{1,4})\s+(.*)$', line)
@@ -54,7 +107,7 @@ def classify(line):
         return ('chapter' if lvl == 1 else 'heading', lvl, m.group(2).strip())
     m = CHAPTER_RE.match(line)
     if m and len(line) <= 80:
-        return ('chapter', 1, line.title())
+        return ('chapter', 1, line)
     if FIGURE_RE.match(line) or CITATION_ONLY_RE.match(line):
         return ('skip', 0, '')
     m = BULLET_RE.match(line)
@@ -64,20 +117,19 @@ def classify(line):
     if m:
         num, rest = m.group(1), m.group(2).strip()
         depth = num.count('.') + 1
-        if len(line) <= 90 and len(rest.split()) <= 11 and not rest.endswith('.'):
+        if len(line) <= 95 and len(rest.split()) <= 12 and not rest.endswith('.'):
             return ('heading', min(depth + 1, 4), line)
         if depth == 1:
             return ('bullet', 0, rest)
     if is_all_caps_heading(line):
-        return ('heading', 2, line.title())
+        return ('heading', 2, line)
     return ('body', 0, line)
 
 
 def parse_sections(text):
     lines = [clean_line(l) for l in text.replace('\r\n', '\n').split('\n')]
-    chapters = []
-    chapter = {'title': None, 'sections': []}
-    chapters.append(chapter)
+    chapters = [{'title': None, 'subtitle': '', 'sections': []}]
+    chapter = chapters[0]
     section = None
     pending_subtitle = False
 
@@ -94,15 +146,18 @@ def parse_sections(text):
         if kind == 'skip':
             continue
         if kind == 'chapter':
-            chapter = {'title': txt, 'sections': []}
+            m = CHAPTER_RE.match(txt)
+            label = f"Chapter {m.group(1).title()}" if m else clean_title(txt)
+            chapter = {'title': label, 'subtitle': clean_title(m.group(2)) if m and m.group(2) else '',
+                       'sections': []}
             chapters.append(chapter)
             section = None
-            pending_subtitle = True
+            pending_subtitle = not chapter['subtitle']
             continue
         if pending_subtitle:
             pending_subtitle = False
             if kind == 'heading' and is_all_caps_heading(line):
-                chapter['title'] = f"{chapter['title']} — {txt}"
+                chapter['subtitle'] = clean_title(txt)
                 continue
         if kind == 'heading':
             if level >= 4 and section is not None and section['level'] < 4:
@@ -113,14 +168,14 @@ def parse_sections(text):
         if section is None:
             new_section(None, 2)
         section['items'].append((kind, txt))
-
     return [c for c in chapters if c['title'] or c['sections']]
 
 
 STOP = set('the a an and or of to in for on with is are was were be been being this that these those it its as at by from'.split())
 KEYWORDS = ('found', 'show', 'significant', 'therefore', 'however', 'effect', 'result',
             'aim', 'objective', 'conclude', 'recommend', 'important', 'increase',
-            'decrease', 'reduce', 'improve', 'associated', 'evidence', 'suggest')
+            'decrease', 'reduce', 'improve', 'associated', 'evidence', 'suggest',
+            'prevalence', 'risk', 'impair', 'affect')
 
 
 def split_sentences(paragraph):
@@ -130,46 +185,63 @@ def split_sentences(paragraph):
     return [s.replace('<DOT>', '.').strip() for s in parts if len(s.strip()) > 25]
 
 
-def strip_citations(s):
-    s = re.sub(r'\s*\([^)]*\b(19|20)\d{2}[^)]*\)', '', s)
+def shorten_citations(s):
+    """Keep one short citation, drop citation clutter.
+    '(Wickwire et al., 2025)' stays; '(A, 2024; B, 2025)' -> '(A, 2024)'."""
+    def repl(m):
+        inner = m.group(1)
+        first = inner.split(';')[0].strip()
+        # Author list -> first author et al.
+        mm = re.match(r'^([A-Z][A-Za-zÀ-ÿ\'\-]+)(?:\s*,\s*[A-Z]\.)+', first)
+        year = re.search(r'(19|20)\d{2}', first)
+        if mm and year:
+            first = f"{mm.group(1)} et al., {year.group(0)}"
+        return f"({first})"
+    s = re.sub(r'\(([^)]*\b(?:19|20)\d{2}[^)]*)\)', repl, s)
     s = re.sub(r'\s*\[[0-9,\s\-]+\]', '', s)
+    s = re.sub(r'\[Author names[^\]]*\]', '', s)
     return re.sub(r'\s+', ' ', s).strip()
 
 
-def trim_bullet(s, limit=MAX_BULLET_CHARS):
-    s = strip_citations(s).strip(' ;,')
+def trim_bullet(s, limit=None):
+    limit = limit or CFG['bullet_chars']
+    s = shorten_citations(s).strip(' ;,')
     if len(s) <= limit:
         return s
+    # Keep trailing short citation if present
+    cite = ''
+    m = re.search(r'\s*(\([^)]*(?:19|20)\d{2}\))\.?$', s)
+    if m:
+        cite = ' ' + m.group(1)
+        s = s[:m.start()]
+        limit -= len(cite)
     cut = s[:limit]
-    for sep in ('; ', ', ', ' — ', ' - ', ' which ', ' and '):
+    for sep in ('; ', ', ', ' — ', ' - ', ' which ', ' although ', ' and '):
         idx = cut.rfind(sep)
         if idx > limit * 0.55:
-            return cut[:idx].rstrip(' ,;') + '.'
+            return cut[:idx].rstrip(' ,;') + cite + '.'
     idx = cut.rfind(' ')
-    return cut[:idx].rstrip(' ,;') + '…'
+    return cut[:idx].rstrip(' ,;') + cite + '.'
 
 
 def sentence_score(sentence, index, total):
     s = sentence.lower()
-    score = 0.0
-    if index == 0:
-        score += 3.0
-    elif index == total - 1:
-        score += 1.0
+    score = 3.0 if index == 0 else (1.0 if index == total - 1 else 0.0)
     if re.search(r'\d', sentence):
         score += 1.5
     if '%' in sentence:
-        score += 1.0
+        score += 1.2
     score += sum(0.6 for k in KEYWORDS if k in s)
     words = len(sentence.split())
-    if words > 45:
+    if words > 48:
         score -= 1.5
     elif words < 8:
         score -= 1.0
     return score
 
 
-def paragraph_bullets(paragraph, max_bullets=2):
+def paragraph_bullets(paragraph, max_bullets=None):
+    max_bullets = max_bullets or CFG['per_paragraph']
     sentences = split_sentences(paragraph)
     if not sentences:
         return [trim_bullet(paragraph)] if len(paragraph) > 25 else []
@@ -180,35 +252,53 @@ def paragraph_bullets(paragraph, max_bullets=2):
     return [trim_bullet(sentences[i]) for i in chosen]
 
 
-def section_bullets(section, budget):
-    bullets = []
-    lead = None
+def section_groups(section):
+    """Split section items into (subhead, [bullets]) groups."""
+    groups, lead, current = [], None, []
     for kind, txt in section['items']:
         if kind == 'subhead':
-            lead = re.sub(r'^\d+(\.\d+)*\s+', '', txt).strip()
+            if current or lead:
+                groups.append((lead, current))
+            lead, current = clean_title(txt), []
             continue
         if kind == 'bullet':
             got = [trim_bullet(txt)]
         else:
-            per = 2 if len(txt.split()) > 90 else 1
+            per = CFG['per_paragraph'] if len(txt.split()) > 70 else 1
             got = paragraph_bullets(txt, per)
-        if lead and got:
-            got[0] = trim_bullet(f"{lead}: {got[0][0].lower() + got[0][1:]}")
-            lead = None
-        bullets.extend(got)
-    seen, unique = set(), []
-    for b in bullets:
-        key = ' '.join(w for w in re.findall(r'[a-z0-9]+', b.lower()) if w not in STOP)[:90]
-        if key and key not in seen:
-            seen.add(key)
-            unique.append(b)
-    return unique[:budget]
+        current.extend(got)
+    if current or lead:
+        groups.append((lead, current))
+    # dedupe within section
+    seen, out = set(), []
+    for lead, bullets in groups:
+        uniq = []
+        for b in bullets:
+            key = ' '.join(w for w in re.findall(r'[a-z0-9]+', b.lower()) if w not in STOP)[:90]
+            if key and key not in seen:
+                seen.add(key)
+                uniq.append(b)
+        if uniq:
+            out.append((lead, uniq))
+    return out
+
+
+def section_bullets(section, budget=None):
+    budget = budget or CFG['section_budget']
+    bullets = []
+    for lead, group in section_groups(section):
+        for i, b in enumerate(group):
+            if lead and i == 0 and not b.lower().startswith(lead.lower()[:18]):
+                b = trim_bullet(f"{lead}: {b[0].lower() + b[1:]}")
+            bullets.append(b)
+    return bullets[:budget]
 
 
 def chunk_bullets(bullets):
     slides, current, chars = [], [], 0
     for b in bullets:
-        if current and (len(current) >= MAX_BULLETS or chars + len(b) > MAX_SLIDE_CHARS):
+        if current and (len(current) >= CFG['bullets_per_slide']
+                        or chars + len(b) > CFG['slide_chars']):
             slides.append(current)
             current, chars = [], 0
         current.append(b)
@@ -218,88 +308,178 @@ def chunk_bullets(bullets):
     return slides
 
 
-def build_deck(text, title):
+def is_references(section):
+    return bool(section['title'] and re.match(r'^(references|bibliography)$',
+                                              clean_title(section['title']), re.I))
+
+
+def reference_slides(section):
+    entries = [txt.strip() for kind, txt in section['items'] if len(txt.strip()) > 15]
+    entries = [re.sub(r'\[Author names[^\]]*\]', '', e).strip() for e in entries]
+    if not entries:
+        return []
+    per = CFG['refs_per_slide']
+    if not per:  # concise: one selected slide, author-year short form
+        short = []
+        for e in entries:
+            m = re.match(r'^(.{2,45}?)\s*\((\d{4})\)', e)
+            if m:
+                short.append(f"{m.group(1).strip().rstrip(',')} ({m.group(2)})")
+        return [{'kind': 'content', 'title': 'Selected References',
+                 'bullets': (short or entries)[:5]}]
+    chunks = [entries[i:i + per] for i in range(0, len(entries), per)]
+    return [{'kind': 'refs',
+             'title': f"References ({i + 1}/{len(chunks)})" if len(chunks) > 1 else 'References',
+             'bullets': chunk} for i, chunk in enumerate(chunks)]
+
+
+def find_aim(chapters):
+    for c in chapters:
+        for s in c['sections']:
+            for kind, txt in s['items']:
+                if kind != 'body':
+                    continue
+                for sent in split_sentences(txt):
+                    if re.search(r'\b(aim|objective|purpose) of (this|the)\b', sent, re.I):
+                        return trim_bullet(sent, 300)
+    return None
+
+
+def outline_rows(chapters):
+    rows = []
+    for c in chapters:
+        if not c['title']:
+            continue
+        topics = [clean_title(s['title']) for s in c['sections']
+                  if s['title'] and not is_references(s)]
+        label = c['subtitle'] or c['title']
+        detail = ', '.join(t.lower() for t in topics[:3])
+        rows.append(f"{label}: {detail}" if detail and label.lower() not in detail else label)
+    return rows[:6]
+
+
+def build_deck(text, title, options=None):
+    depth = apply_options(options)
     chapters = parse_sections(text)
-    word_count = len(text.split())
     sections = [s for c in chapters for s in c['sections'] if s['items']]
-    if word_count > 5000:
-        budget = 5
-    elif word_count > 2000:
-        budget = 6
-    elif word_count > 700:
-        budget = 8
-    else:
-        budget = 10
 
-    deck_title = (title or '').strip()
-    first_lines = [clean_line(l) for l in text.split('\n') if clean_line(l)]
-    if (not deck_title or CHAPTER_RE.match(deck_title) or len(deck_title) < 4) and first_lines:
-        for l in first_lines[:3]:
+    deck_title = clean_title(title or '')
+    if not deck_title or len(deck_title) < 4 or CHAPTER_RE.match(deck_title):
+        for l in [clean_line(x) for x in text.split('\n') if clean_line(x)][:3]:
             if not CHAPTER_RE.match(l) and len(l) > 8:
-                deck_title = l
+                deck_title = clean_title(l)
                 break
-    deck_title = trim_bullet(deck_title or 'Presentation', 110).rstrip('.')
-    if deck_title.isupper():
-        deck_title = deck_title.title()
+    deck_title = deck_title or 'Presentation'
+    subtitle = 'Seminar Presentation' if re.search(r'seminar|thesis|chapter', text[:4000], re.I) else 'Presentation'
+    slides = [{'kind': 'title', 'title': deck_title, 'subtitle': subtitle}]
 
-    slides = [{'kind': 'title', 'title': deck_title, 'subtitle': 'Made with RogbaDox'}]
-
-    agenda = [c['title'] for c in chapters if c['title']]
-    if len(agenda) < 2:
-        agenda = [s['title'] for s in sections if s['title']][:8]
-    if len(agenda) >= 2:
+    rows = outline_rows(chapters)
+    if len(rows) < 2:
+        rows = [clean_title(s['title']) for s in sections if s['title']][:6]
+    if len(rows) >= 2:
         slides.append({'kind': 'agenda', 'title': 'Outline',
-                       'bullets': [trim_bullet(a, 90).rstrip('.') for a in agenda[:8]]})
+                       'bullets': [trim_bullet(r, 110).rstrip('.') for r in rows]})
 
     if not sections:
-        paras = [clean_line(l) for l in text.split('\n') if len(clean_line(l)) > 25]
         bullets = []
-        for p in paras:
-            bullets.extend(paragraph_bullets(p, 2))
-        for i, chunk in enumerate(chunk_bullets(bullets[:40])):
+        for p in [clean_line(l) for l in text.split('\n') if len(clean_line(l)) > 25]:
+            bullets.extend(paragraph_bullets(p))
+        for i, chunk in enumerate(chunk_bullets(bullets[:60])):
             slides.append({'kind': 'content',
                            'title': 'Key Points' if i == 0 else 'Key Points (continued)',
                            'bullets': chunk})
     else:
+        aim_done = False
+        seen_titles = set()
         for c in chapters:
             real = [s for s in c['sections'] if s['items']]
-            if c['title'] and real:
-                sub = ' · '.join(re.sub(r'^\d+(\.\d+)*\s+', '', s['title'])
-                                  for s in real if s['title'])[:150]
-                slides.append({'kind': 'divider', 'title': c['title'], 'subtitle': sub})
+            if c['title'] and real and CFG['dividers']:
+                slides.append({'kind': 'divider', 'title': c['title'],
+                               'subtitle': c['subtitle']})
+            pending = None  # (title, bullets) tiny section waiting to merge
             for s in real:
-                if s['title'] and re.match(r'^(references|bibliography)$', s['title'].strip(), re.I):
-                    refs = []
-                    for kind, txt in s['items']:
-                        m = re.match(r'^(.{2,45}?)\s*\((\d{4})\)', txt)
-                        if m:
-                            refs.append(f"{m.group(1).strip().rstrip(chr(44))} ({m.group(2)})")
-                    bullets = refs[:5] or section_bullets(s, 5)
-                    slides.append({'kind': 'content', 'title': 'Selected References',
-                                   'bullets': bullets})
+                if is_references(s):
+                    if pending:
+                        slides.append({'kind': 'content', 'title': pending[0],
+                                       'bullets': pending[1]})
+                        pending = None
+                    slides.extend(reference_slides(s))
                     continue
-                bullets = section_bullets(s, budget)
+                s_title = clean_title(s['title'] or deck_title)
+                norm = re.sub(r'[^a-z]', '', s_title.lower().replace('behaviour','behavior'))
+                if norm in seen_titles:
+                    continue  # duplicate section (e.g. repeated relationship)
+                seen_titles.add(norm)
+
+                # Expatiated: promote subsection groups to their own slides
+                groups = section_groups(s)
+                named = [(l, g) for l, g in groups if l]
+                if depth == 'expatiated' and len(named) >= 3 and re.search(r'types|pathophysiology|mechanisms|categories', s_title, re.I):
+                    # Pair neighbouring subsections, Claude-style
+                    per_slide = 3 if len(named) > 4 else 2
+                    pairs = [named[i:i + per_slide] for i in range(0, len(named), per_slide)][:2]
+                    for pair in pairs:
+                        p_title = ' and '.join(l for l, _ in pair)
+                        p_bullets = []
+                        for lead, g in pair:
+                            for i, b in enumerate(g[:2]):
+                                if i == 0 and not b.lower().startswith(lead.lower()[:18]):
+                                    b = trim_bullet(f"{lead}: {b[0].lower() + b[1:]}")
+                                p_bullets.append(b)
+                        for i, chunk in enumerate(chunk_bullets(p_bullets)):
+                            slides.append({'kind': 'cards' if len(chunk) <= 4 else 'content',
+                                           'title': clean_title(p_title) if i == 0 else f"{clean_title(p_title)} (continued)",
+                                           'bullets': chunk})
+                    continue
+
+                bullets = section_bullets(s)
                 if not bullets:
                     continue
-                s_title = trim_bullet(s['title'] or deck_title, 95).rstrip('.')
-                for i, chunk in enumerate(chunk_bullets(bullets)):
-                    slides.append({'kind': 'content',
+                if CFG['merge_tiny'] and len(bullets) <= CFG['merge_tiny'] and pending is None:
+                    pending = (s_title, bullets)
+                    continue
+                if pending:
+                    merged_title = pending[0] if len(pending[1]) >= len(bullets) else s_title
+                    bullets = [trim_bullet(f"{pending[0]}: {pending[1][0][0].lower() + pending[1][0][1:]}")] + bullets
+                    s_title, pending = merged_title, None
+                chunks = chunk_bullets(bullets)
+                for i, chunk in enumerate(chunks):
+                    kind = 'cards' if (len(chunk) == 4 and all(len(b) < 170 for b in chunk)) else 'content'
+                    slides.append({'kind': kind,
                                    'title': s_title if i == 0 else f"{s_title} (continued)",
                                    'bullets': chunk})
+                # Aim slide right after the introduction/background
+                if not aim_done and depth != 'concise' and re.search(
+                        r'background|introduction', s_title, re.I):
+                    aim = find_aim(chapters)
+                    if aim:
+                        aim_bullets = [aim]
+                        # Split aim into focus areas after "attention to"
+                        m = re.search(r'attention to (.+)\.?$', aim, re.I)
+                        if m:
+                            areas = [a.strip() for a in re.split(r',| and ', m.group(1)) if len(a.strip()) > 3]
+                            if len(areas) >= 3:
+                                aim_bullets = [trim_bullet(aim[:m.start()].rstrip(' ,') + '.', 240),
+                                               'Focus areas: ' + ', '.join(areas[:6]) + '.']
+                        slides.append({'kind': 'content', 'title': 'Aim of the Seminar'
+                                       if subtitle.startswith('Seminar') else 'Aim',
+                                       'bullets': aim_bullets})
+                    aim_done = True
+            if pending:
+                slides.append({'kind': 'content', 'title': pending[0],
+                               'bullets': pending[1]})
 
     slides.append({'kind': 'closing', 'title': 'Thank You',
                    'subtitle': 'Questions & Discussion'})
     return slides
 
 
-# ---------------------------------------------------------------- icons
+# ------------------------------------------------------------------ icons
 # White glyph icons drawn programmatically with Pillow (no external assets,
 # no downloads). Each icon is rendered once per deck at 512px with
 # supersampling, then placed inside a coloured circle shape on the slide,
 # mirroring the icon-badge style of polished decks.
 ICON_RULES = [
-    ('sleep', ('sleep', 'insomnia', 'dream', 'circadian', 'fatigue', 'night')),
-    ('brain', ('brain', 'cognitive', 'memory', 'mental', 'psycholog', 'behaviour', 'behavior', 'mind')),
     ('target', ('objective', 'aim', 'goal', 'purpose', 'target', 'mission')),
     ('gear', ('method', 'procedure', 'design', 'instrument', 'technique', 'process', 'system', 'setting')),
     ('chart', ('result', 'finding', 'data', 'statistic', 'analysis', 'percent', 'rate', 'survey', 'chart', 'figure')),
@@ -310,7 +490,7 @@ ICON_RULES = [
     ('people', ('team', 'participant', 'population', 'student', 'people', 'community', 'respondent', 'sample', 'user')),
     ('clock', ('time', 'schedule', 'duration', 'period', 'deadline', 'hour')),
     ('money', ('money', 'cost', 'budget', 'price', 'finance', 'income', 'expense', 'payment', 'naira')),
-    ('heart', ('health', 'disease', 'disorder', 'patient', 'medical', 'clinical', 'symptom', 'treatment', 'therapy')),
+    ('heart', ('health', 'disease', 'patient', 'medical', 'clinical', 'symptom', 'treatment', 'therapy')),
     ('graduation', ('education', 'school', 'university', 'academic', 'learning', 'degree', 'thesis', 'project')),
     ('bulb', ('idea', 'innovation', 'creative', 'insight', 'discover', 'invention')),
     ('warning', ('problem', 'challenge', 'limitation', 'danger', 'warning', 'issue', 'effect', 'impact', 'harm')),
@@ -323,11 +503,13 @@ ICON_RULES = [
     ('flag', ('start', 'begin', 'launch', 'first')),
     ('scale', ('law', 'legal', 'policy', 'rule', 'ethic', 'regulation')),
     ('home', ('home', 'house', 'family', 'environment')),
+    ('sleep', ('sleep', 'insomnia', 'dream', 'circadian', 'fatigue', 'night')),
+    ('brain', ('brain', 'cognitive', 'memory', 'mental', 'psycholog', 'behaviour', 'behavior', 'mind')),
     ('doc', ('document', 'report', 'file', 'paper', 'write', 'writing')),
 ]
 
 def pick_icon(title='', bullets=None, kind='content'):
-    if kind == 'agenda':
+    if kind == 'agenda' and not bullets:
         return 'list'
     if kind == 'closing':
         return 'question'
@@ -508,12 +690,25 @@ def draw_icon_png(name):
     return buf
 
 
-NAVY = (0x1E, 0x1B, 0x4B)
-ACCENT = (0x6D, 0x28, 0xD9)
-ACCENT2 = (0xE9, 0x45, 0x60)
+
+# ------------------------------------------------------------------ design
+# Neat/subtle benchmark style: navy title/dividers with layered icon
+# circles, white content slides, tinted row cards with left accent bar
+# and small icon badge, teal title underline, no footer clutter.
+NAVY = (0x1B, 0x1F, 0x4B)
+TEAL = (0x0E, 0x7C, 0x86)
 INK = (0x1F, 0x29, 0x37)
 MUTED = (0x6B, 0x72, 0x80)
 WHITE = (0xFF, 0xFF, 0xFF)
+# (accent, tint) pairs cycled per row
+ROW_STYLES = [
+    ((0x0E, 0x7C, 0x86), (0xE6, 0xF2, 0xF1)),
+    ((0x3B, 0x5B, 0xDB), (0xE8, 0xEC, 0xFA)),
+    ((0x7C, 0x3A, 0xED), (0xF1, 0xEA, 0xFC)),
+    ((0xE8, 0x5D, 0x26), (0xFC, 0xEE, 0xE6)),
+    ((0x1E, 0x8E, 0x5A), (0xE7, 0xF4, 0xEC)),
+    ((0xB4, 0x53, 0x09), (0xFB, 0xF0, 0xE0)),
+]
 
 
 def render(slides, output_path):
@@ -531,19 +726,18 @@ def render(slides, output_path):
     prs.slide_height = Inches(7.5)
     sw, sh = prs.slide_width, prs.slide_height
     blank = prs.slide_layouts[6]
-    total = len(slides)
 
     def bg(slide, rgb):
         fill = slide.background.fill
         fill.solid()
         fill.fore_color.rgb = C(rgb)
 
-    def rect(slide, x, y, w, h, rgb):
-        shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, x, y, w, h)
-        shape.fill.solid(); shape.fill.fore_color.rgb = C(rgb)
-        shape.line.fill.background()
-        shape.shadow.inherit = False
-        return shape
+    def shape(slide, kind, x, y, w, h, rgb):
+        s = slide.shapes.add_shape(kind, x, y, w, h)
+        s.fill.solid(); s.fill.fore_color.rgb = C(rgb)
+        s.line.fill.background()
+        s.shadow.inherit = False
+        return s
 
     def textbox(slide, x, y, w, h, text, size, bold=False, rgb=INK,
                 align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP):
@@ -551,6 +745,7 @@ def render(slides, output_path):
         tf = box.text_frame
         tf.word_wrap = True
         tf.vertical_anchor = anchor
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
         p = tf.paragraphs[0]
         p.text = text
         p.font.size = Pt(size); p.font.bold = bold
@@ -558,78 +753,120 @@ def render(slides, output_path):
         p.alignment = align
         return box
 
-    def footer(slide, idx):
-        textbox(slide, Inches(0.6), sh - Inches(0.45), Inches(4), Inches(0.3),
-                'RogbaDox', 10, rgb=MUTED)
-        textbox(slide, sw - Inches(1.6), sh - Inches(0.45), Inches(1), Inches(0.3),
-                f"{idx} / {total}", 10, rgb=MUTED, align=PP_ALIGN.RIGHT)
-
-    BADGE_COLOURS = [ACCENT, ACCENT2, (0x0E, 0x76, 0x8E), (0xB4, 0x53, 0x09),
-                     (0x15, 0x80, 0x3D), (0x1D, 0x4E, 0xD8)]
-
     def icon_badge(slide, x, y, diameter, icon_name, colour):
-        badge = slide.shapes.add_shape(MSO_SHAPE.OVAL, x, y, diameter, diameter)
-        badge.fill.solid(); badge.fill.fore_color.rgb = C(colour)
-        badge.line.fill.background()
-        badge.shadow.inherit = False
-        inset = diameter * 0.24
+        if not SHOW_ICONS:
+            return
+        shape(slide, MSO_SHAPE.OVAL, x, y, diameter, diameter, colour)
+        inset = diameter * 0.23
         slide.shapes.add_picture(draw_icon_png(icon_name),
                                  x + inset, y + inset,
                                  diameter - 2 * inset, diameter - 2 * inset)
 
+    def bullet_text(slide, x, y, w, h, text, size):
+        """Bold lead-in before a colon, bold key stats."""
+        box = slide.shapes.add_textbox(x, y, w, h)
+        tf = box.text_frame
+        tf.word_wrap = True
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+        tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+        p = tf.paragraphs[0]
+        p.line_spacing = 1.12
+        parts = []
+        m = re.match(r'^([^:]{3,42}):\s+(.*)$', text, re.S)
+        if m:
+            parts = [(m.group(1) + ': ', True), (m.group(2), False)]
+        else:
+            parts = [(text, False)]
+        for chunk, bold in parts:
+            for tok in re.split(r'(\d[\d,\.]*\s?%|\d[\d,]{2,})', chunk):
+                if not tok:
+                    continue
+                run = p.add_run(); run.text = tok
+                run.font.size = Pt(size)
+                run.font.bold = bold or bool(re.fullmatch(r'\d[\d,\.]*\s?%|\d[\d,]{2,}', tok))
+                run.font.color.rgb = C(INK)
+                run.font.name = 'Calibri'
+        return box
+
+    def header(slide, title):
+        textbox(slide, Inches(0.55), Inches(0.38), sw - Inches(1.1), Inches(0.85),
+                title, 29 if len(title) < 55 else 25, bold=True, rgb=NAVY)
+        shape(slide, MSO_SHAPE.RECTANGLE, Inches(0.57), Inches(1.18),
+              Inches(0.75), Inches(0.055), TEAL)
+
     for idx, s in enumerate(slides, 1):
         slide = prs.slides.add_slide(blank)
         kind = s['kind']
-        if kind in ('title', 'closing'):
+        bullets = s.get('bullets', [])
+
+        if kind in ('title', 'divider', 'closing'):
             bg(slide, NAVY)
-            rect(slide, Inches(0), Inches(0), Inches(0.18), sh, ACCENT2)
-            icon_badge(slide, Inches(0.9), Inches(1.05), Inches(0.95),
-                       pick_icon(s['title'], None, kind), ACCENT)
-            rect(slide, Inches(0.9), Inches(2.15), Inches(1.1), Inches(0.07), ACCENT2)
-            textbox(slide, Inches(0.9), Inches(2.4), sw - Inches(1.8), Inches(1.9),
-                    s['title'], 40 if len(s['title']) < 70 else 32, bold=True, rgb=WHITE)
-            textbox(slide, Inches(0.9), Inches(4.35), sw - Inches(1.8), Inches(0.6),
-                    s.get('subtitle', ''), 18, rgb=(0xC7, 0xD2, 0xFE))
-        elif kind == 'divider':
-            bg(slide, ACCENT)
-            rect(slide, Inches(0), Inches(0), Inches(0.18), sh, ACCENT2)
-            icon_badge(slide, sw - Inches(2.5), Inches(1.55), Inches(1.6),
-                       pick_icon(s['title'], [s.get('subtitle', '')], kind), NAVY)
-            textbox(slide, Inches(0.9), Inches(2.5), sw - Inches(3.6), Inches(1.4),
-                    s['title'], 38, bold=True, rgb=WHITE)
+            # Layered circles right, icon centre (benchmark motif)
+            shape(slide, MSO_SHAPE.OVAL, sw - Inches(4.35), Inches(1.05),
+                  Inches(4.9), Inches(5.4), (0x0C, 0x5A, 0x66))
+            shape(slide, MSO_SHAPE.OVAL, sw - Inches(3.85), Inches(1.75),
+                  Inches(3.6), Inches(3.6), (0x2F, 0x5F, 0xC4))
+            if SHOW_ICONS:
+                icon = pick_icon(s['title'] + ' ' + s.get('subtitle', ''), None, kind)
+                slide.shapes.add_picture(draw_icon_png(icon),
+                                         sw - Inches(2.95), Inches(2.65),
+                                         Inches(1.8), Inches(1.8))
+            textbox(slide, Inches(0.65), Inches(2.35), Inches(8.2), Inches(1.9),
+                    s['title'], 40 if len(s['title']) < 55 else 33,
+                    bold=True, rgb=WHITE, anchor=MSO_ANCHOR.MIDDLE)
             if s.get('subtitle'):
-                textbox(slide, Inches(0.9), Inches(3.9), sw - Inches(1.8), Inches(1.2),
-                        s['subtitle'], 16, rgb=(0xDD, 0xD6, 0xFE))
-            footer(slide, idx)
-        else:
+                textbox(slide, Inches(0.65), Inches(4.35), Inches(8.2), Inches(0.6),
+                        s['subtitle'], 18, rgb=(0x9F, 0xD8, 0xDD))
+
+        elif kind == 'refs':
             bg(slide, WHITE)
-            rect(slide, Inches(0), Inches(0), sw, Inches(0.14), ACCENT)
-            bullets = s.get('bullets', [])
-            icon_badge(slide, sw - Inches(1.55), Inches(0.38), Inches(0.95),
-                       pick_icon(s['title'], bullets, kind),
-                       BADGE_COLOURS[idx % len(BADGE_COLOURS)])
-            textbox(slide, Inches(0.6), Inches(0.42), sw - Inches(2.5), Inches(0.95),
-                    s['title'], 30, bold=True, rgb=NAVY)
-            rect(slide, Inches(0.62), Inches(1.32), Inches(0.85), Inches(0.06), ACCENT2)
-            size = 20 if len(bullets) <= 4 else 18
-            top = 1.72
-            row_h = min(0.98, (7.5 - top - 0.75) / max(len(bullets), 1))
+            header(slide, s['title'])
+            y = 1.55
+            row_h = (7.5 - y - 0.35) / max(len(bullets), 1)
             for i, b in enumerate(bullets):
-                y = Inches(top + i * row_h)
-                icon_badge(slide, Inches(0.68), y + Inches(0.04), Inches(0.44),
-                           pick_icon('', [b], kind),
-                           BADGE_COLOURS[(idx + i) % len(BADGE_COLOURS)])
-                box = slide.shapes.add_textbox(Inches(1.38), y,
-                                               sw - Inches(2.05), Inches(row_h))
-                tf = box.text_frame
-                tf.word_wrap = True
-                tf.vertical_anchor = MSO_ANCHOR.TOP
-                p = tf.paragraphs[0]
-                p.line_spacing = 1.12
-                run = p.add_run(); run.text = b
-                run.font.size = Pt(size); run.font.color.rgb = C(INK)
-                run.font.name = 'Calibri'
-            footer(slide, idx)
+                textbox(slide, Inches(0.55), Inches(y + i * row_h),
+                        sw - Inches(1.1), Inches(row_h), b, 13.5, rgb=INK)
+
+        elif kind == 'cards':
+            bg(slide, WHITE)
+            header(slide, s['title'])
+            cols, rows = 2, 2
+            gx, gy = Inches(0.55), Inches(1.55)
+            cw = (sw - Inches(1.1) - Inches(0.25)) / cols
+            ch = (sh - Inches(1.55) - Inches(0.45) - Inches(0.25)) / rows
+            for i, b in enumerate(bullets[:4]):
+                accent, tint = ROW_STYLES[i % len(ROW_STYLES)]
+                x = gx + (i % cols) * (cw + Inches(0.25))
+                y = gy + (i // cols) * (ch + Inches(0.25))
+                shape(slide, MSO_SHAPE.RECTANGLE, x, y, cw, ch, tint)
+                shape(slide, MSO_SHAPE.RECTANGLE, x, y, Inches(0.07), ch, accent)
+                icon_badge(slide, x + Inches(0.28), y + Inches(0.28),
+                           Inches(0.62), pick_icon('', [b], kind), accent)
+                bullet_text(slide, x + Inches(0.3), y + Inches(1.12),
+                            cw - Inches(0.6), ch - Inches(1.3), b, 16.5)
+
+        else:  # content / agenda: tinted row cards
+            bg(slide, WHITE)
+            header(slide, s['title'])
+            top, bottom = 1.52, 7.12
+            n = max(len(bullets), 1)
+            gap = 0.16
+            row_h = (bottom - top - gap * (n - 1)) / n
+            longest = max((len(b) for b in bullets), default=0)
+            size = 17 if longest > 190 else (18 if longest > 130 else 19)
+            if n <= 2:
+                size = 20
+            for i, b in enumerate(bullets):
+                accent, tint = ROW_STYLES[i % len(ROW_STYLES)]
+                y = Inches(top + i * (row_h + gap))
+                shape(slide, MSO_SHAPE.RECTANGLE, Inches(0.55), y,
+                      sw - Inches(1.1), Inches(row_h), tint)
+                shape(slide, MSO_SHAPE.RECTANGLE, Inches(0.55), y,
+                      Inches(0.07), Inches(row_h), accent)
+                icon_badge(slide, Inches(0.88), y + Inches(row_h / 2 - 0.31),
+                           Inches(0.62), pick_icon('', [b], kind), accent)
+                bullet_text(slide, Inches(1.78), y + Inches(0.08),
+                            sw - Inches(2.65), Inches(row_h - 0.16), b, size)
 
     prs.save(output_path)
 
@@ -641,12 +878,18 @@ def main():
         sys.exit(1)
     text_file, output_path = sys.argv[1], sys.argv[2]
     title = sys.argv[3] if len(sys.argv) > 3 else "Presentation"
+    options = {}
+    if len(sys.argv) > 4:
+        try:
+            options = json.loads(sys.argv[4]) or {}
+        except Exception:
+            options = {}
     with open(text_file, 'r', encoding='utf-8') as f:
         text = f.read()
     if not text.strip():
         print("Error: empty input", file=sys.stderr)
         sys.exit(1)
-    render(build_deck(text, title), output_path)
+    render(build_deck(text, title, options), output_path)
     print(output_path)
 
 

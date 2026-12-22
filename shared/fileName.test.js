@@ -37,6 +37,13 @@ describe("clean download filenames", () => {
       .toBe("Sleep Disorders Study");
   });
 
+  it("strips corrected suffix in all forms", () => {
+    expect(safeFileName("BEHAVIORAL EFFECTS OF SLEEP DISORDERS (corrected)", "pptx"))
+      .toBe("Behavioral_Effects_of_Sleep_Disorders.pptx");
+    expect(cleanDownloadName("BEHAVIORAL_EFFECTS_OF_SLEEP_DISORDERS_corrected.pptx"))
+      .toBe("Behavioral_Effects_of_Sleep_Disorders.pptx");
+  });
+
   it("falls back safely", () => {
     expect(safeFileName("", "pdf")).toBe("RogbaDox_Document.pdf");
     expect(safeFileName("///", "docx")).toBe("RogbaDox_Document.docx");

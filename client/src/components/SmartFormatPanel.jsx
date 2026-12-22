@@ -86,6 +86,27 @@ export default function SmartFormatPanel({ text, setText, options, setOptions, o
           </Select>
         </div>
       </div>
+      <div className="space-y-2">
+        <label className="text-xs font-medium">Detail level</label>
+        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Detail level">
+          {[
+            ["concise", "Concise", "Fewer slides, key points only"],
+            ["standard", "Standard", "Balanced detail, full references"],
+            ["expatiated", "Expatiated", "More detail, fuller slides"],
+          ].map(([value, label, hint]) => (
+            <button key={value} type="button" aria-pressed={(opts.depth || "standard") === value}
+              onClick={() => set("depth", value)}
+              className={`rounded-lg border px-3 py-2 text-left transition-colors ${(opts.depth || "standard") === value ? "border-primary bg-primary/10 ring-1 ring-primary/30" : "border-border hover:bg-accent/50"}`}>
+              <span className="block text-sm font-semibold">{label}</span>
+              <span className="block text-[11px] text-muted-foreground">{hint}</span>
+            </button>
+          ))}
+        </div>
+        <input type="text" value={opts.instruction || ""} maxLength={500}
+          onChange={(e) => set("instruction", e.target.value)}
+          placeholder="Tell RogbaDox how to convert it, e.g. expatiate and add more details, add icons, keep it brief…"
+          className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30" />
+      </div>
       <div className="grid sm:grid-cols-4 gap-2">
         <div>
           <label className="text-xs font-medium">Text alignment</label>

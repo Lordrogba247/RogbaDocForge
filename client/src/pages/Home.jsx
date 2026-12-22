@@ -88,6 +88,8 @@ export default function Home() {
     signatureName: "",
     signatureTitle: "",
     brandAccent: "",
+    depth: "standard",
+    instruction: "",
     images: [],
   });
   const {

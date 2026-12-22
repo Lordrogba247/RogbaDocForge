@@ -167,6 +167,8 @@ const smartOptionsSchema = z.object({
     signatureName: z.string().max(128).optional().default(""),
     signatureTitle: z.string().max(128).optional().default(""),
     brandAccent: z.string().max(16).optional().default(""),
+    depth: z.enum(["concise", "standard", "expatiated"]).optional().default("standard"),
+    instruction: z.string().max(500).optional().default(""),
     images: z.array(z.object({
       dataUrl: z.string().max(5000000),
       caption: z.string().max(300).optional().default(""),

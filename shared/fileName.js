@@ -27,7 +27,7 @@ export function fallbackTitleForFormat(format) {
     md: "RogbaDox Document",
   }[format] || "Document";
 }
-const NOISE_SUFFIX_RE = /[\s_\-]*(corrected|final|copy|edited|revised|updated|new|\(\d+\))$/i;
+const NOISE_SUFFIX_RE = /[\s_\-]*\(?(corrected|final|copy|edited|revised|updated|new|\d+)\)?$/i;
 
 export function stripUuidPrefix(name) {
   return (name || "").replace(UUID_PREFIX_RE, "");
