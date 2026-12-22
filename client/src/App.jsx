@@ -10,6 +10,7 @@ import { ThemeProvider, useTheme } from "./contexts/ThemeContext";
 import Home from "./pages/Home";
 import History from "./pages/History";
 import SignIn from "./pages/SignIn";
+import { getInitials } from "@shared/initials.js";
 function Navbar() {
   const {
     theme,
@@ -50,8 +51,8 @@ function Navbar() {
               Sign in
             </Button>}
           {!loading && isAuthenticated && <>
-              <span className="hidden sm:inline max-w-[160px] truncate text-sm font-medium text-foreground" title={user?.email ?? undefined}>
-                {user?.name || user?.email || "Signed in"}
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold tracking-wide text-primary-foreground" role="img" title={user?.name || user?.email || "Signed in"} aria-label={`Signed in as ${user?.name || user?.email || "user"}`}>
+                {getInitials(user)}
               </span>
               <Button onClick={() => logout().catch(() => {})} variant="outline" size="sm" className="h-9 rounded-lg px-3 font-semibold">
                 Sign out
