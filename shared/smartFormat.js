@@ -29,7 +29,7 @@ export const ACADEMIC_PRESETS = {
 };
 
 export const THEME_PRESETS = {
-  modern: { id: "modern", label: "Modern", accent: "#6d28d9", headingColor: "#1e1b4b", font: "Calibri" },
+  modern: { id: "modern", label: "Modern", accent: "#6d28d9", headingColor: "#000000", font: "Calibri" },
   classic: { id: "classic", label: "Classic", accent: "#7c2d12", headingColor: "#111827", font: "Times New Roman" },
   minimal: { id: "minimal", label: "Minimal", accent: "#111827", headingColor: "#111827", font: "Arial" },
   corporate: { id: "corporate", label: "Corporate", accent: "#0f3460", headingColor: "#0f3460", font: "Calibri" },

@@ -13,6 +13,8 @@ A free-text instruction ("expatiate and add more details", "keep it
 brief", "no icons"...) is also honoured.
 """
 import sys, os, re, json
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from text_repair import repair_split_words
 
 DEPTHS = {
     'concise':    dict(bullets_per_slide=4, bullet_chars=150, slide_chars=560,
@@ -31,7 +33,14 @@ SHOW_ICONS = True
 CHAPTER_RE = re.compile(r'^(chapter|section)\s+([0-9]+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten)\b[:\.\-]?\s*(.*)$', re.I)
 BONUS_RE = re.compile(r'^bonus\s+(section|chapter)\b[:\.\-]?\s*(.*)$', re.I)
 # Front matter never belongs on a title/outline slide for a rushed presenter.
-FRONT_MATTER_RE = re.compile(r'^(copyright(\s*&\s*use)?|contents|table of contents|dedication|acknowledgements?|all rights reserved|isbn.*)$', re.I)
+FRONT_MATTER_RE = re.compile(r'^(copyright(\s*&\s*use)?|contents|table of contents|dedication|acknowledgements?|all rights reserved|isbn.*|connect with .+)$', re.I)
+CONTENTS_RE = re.compile(r'^(contents|table of contents)$', re.I)
+# DOCX headings carry page numbers: "# 12 SECTION ONE", "# 2 COPYRIGHT & USE",
+# "# 11 CONNECT WITH TFA". Strip the page number so structure detection
+# works the same for DOCX input as for PDF input.
+PAGE_PREFIX_RE = re.compile(
+    r'^\d{1,3}\s+(?=(chapter|section|bonus|copyright|contents|connect\b|'
+    r'[A-Z][A-Z &\'\-]{2,}$|[A-Z][A-Z &\'\-]{2,}\b))', re.I)
 NUMBERED_RE = re.compile(r'^(\d+(?:\.\d+){0,3})[\.\)\:\-]?\s+(\S.*)$')
 BULLET_RE = re.compile(r'^[-*\u2022]\s+(.*)$')
 FIGURE_RE = re.compile(r'^(figure|fig\.|table)\s+\d', re.I)
@@ -65,11 +74,8 @@ def clean_line(line):
     line = line.replace('\t', ' ').strip()
     line = re.sub(r'[\uf000-\uf8ff]', ' ', line)      # PDF private-use bullets
     line = line.replace('[ ]', '✓').replace('☐', '✓').replace('□', '✓')
-    # PDF extraction splits words: "do cument", "Che Cklist", "incl uded"
-    line = re.sub(r'\b(do) (cument)\b', r'\1\2', line, flags=re.I)
-    line = re.sub(r'\b(Che) (Cklist)\b', 'Checklist', line)
-    line = re.sub(r'\b(incl) (uded)\b', r'\1\2', line, flags=re.I)
-    line = re.sub(r'\b(uncom) (fortable)\b', r'\1\2', line, flags=re.I)
+    # Split-word artifacts ("te acher", "communicat ion") are repaired
+    # document-wide by text_repair.repair_split_words before parsing.
     line = re.sub(r'\b([a-z])([A-Z]{3,})\b', lambda m: m.group(1).upper() + m.group(2).lower(), line)
     line = re.sub(r'\s+', ' ', line)
     line = re.sub(r'\*\*(.*?)\*\*', r'\1', line)
@@ -95,17 +101,24 @@ def clean_title(raw):
     t = re.sub(r'^([A-Z]{3,})(\s+—)', lambda m: m.group(1).capitalize() + m.group(2), t)
     t = re.sub(r'^Pathophysiological of\b', 'Pathophysiology of', t)
     t = re.sub(r'\s+Underlying\s+', ' — ', t)
-    if len(t) > 68:
-        cut = t[:68]
-        for sep in (' — ', ': ', ' and ', ', '):
+    truncated = False
+    if len(t) > 80:
+        truncated = True
+        cut = t[:80]
+        for sep in (' — ', ': ', ' and ', ' or ', ', '):
             i = cut.rfind(sep)
-            if i > 26:
+            if i > 35:
                 t = cut[:i]
                 break
         else:
             t = cut.rsplit(' ', 1)[0]
-    # Never end a slide title mid-thought ("...that you'll", "...document or")
-    t = re.sub(r'\s+(and|or|to|the|a|an|that|you\'ll|you|your|for|with|of|in|on)$', '', t, flags=re.I)
+    # Never end a slide title mid-thought ("...that you'll", "...document or").
+    # Pronouns only dangle when we truncated: a complete title like
+    # "When someone disappoints you" must keep its final "you".
+    t = re.sub(r'\s+(and|or|to|the|a|an|for|with|of|in|on)$', '', t, flags=re.I)
+    if truncated:
+        t = re.sub(r'\s+(that|you\'ll|you|your|be|is|are)$', '', t, flags=re.I)
+        t = re.sub(r'\s+(and|or|to|the|a|an|for|with|of|in|on)$', '', t, flags=re.I)
     return t.strip(' .:-—')
 
 
@@ -119,42 +132,71 @@ def is_all_caps_heading(line):
 def classify(line):
     if not line:
         return ('skip', 0, '')
+    # DOCX parse emits markdown headings ("# 12 SECTION ONE"); PDF parse
+    # emits plain lines ("SECTION ONE"). Normalise both to the same
+    # structure: a markdown heading is a heading, NOT automatically a
+    # chapter - only CHAPTER/SECTION/BONUS lines are chapters. Treating
+    # every "#" as a chapter destroyed dividers/outline for DOCX input.
+    md_level = 0
+    txt = line
     m = re.match(r'^(#{1,4})\s+(.*)$', line)
     if m:
-        lvl = len(m.group(1))
-        return ('chapter' if lvl == 1 else 'heading', lvl, m.group(2).strip())
-    m = CHAPTER_RE.match(line) or BONUS_RE.match(line)
-    if m and len(line) <= 80:
-        return ('chapter', 1, line)
-    if FRONT_MATTER_RE.match(line):
-        return ('frontmatter', 1, line)
-    if re.search(r'\.{4,}', line):  # contents dot leaders leaked into body
+        md_level = len(m.group(1))
+        txt = m.group(2).strip()
+    txt = PAGE_PREFIX_RE.sub('', txt)
+    txt = re.sub(r'^\d{1,3}\s+(?=✓)', '', txt)
+    if re.search(r'\.{4,}', txt):  # contents dot leaders leaked into body
         return ('skip', 0, '')
-    if FIGURE_RE.match(line) or CITATION_ONLY_RE.match(line):
+    if FRONT_MATTER_RE.match(txt):
+        return ('frontmatter', 1, txt)
+    m = CHAPTER_RE.match(txt) or BONUS_RE.match(txt)
+    if m and len(txt) <= 80:
+        return ('chapter', 1, txt)
+    if re.match(r'^[A-Z]{2,6}\.$', txt):
+        return ('skip', 0, '')  # author signature line, e.g. "TFA."
+    if FIGURE_RE.match(txt) or CITATION_ONLY_RE.match(txt):
         return ('skip', 0, '')
-    m = BULLET_RE.match(line)
+    if md_level:
+        return ('heading', md_level + 1, txt)
+    m = BULLET_RE.match(txt)
     if m:
         return ('bullet', 0, m.group(1).strip())
-    m = NUMBERED_RE.match(line)
+    m = NUMBERED_RE.match(txt)
     if m:
         num, rest = m.group(1), m.group(2).strip()
         depth = num.count('.') + 1
-        if len(line) <= 95 and len(rest.split()) <= 12 and not rest.endswith('.'):
-            return ('heading', min(depth + 1, 4), line)
-        if depth == 1:
+        if len(txt) <= 95 and len(rest.split()) <= 12 and not rest.endswith('.'):
+            return ('heading', min(depth + 1, 4), txt)
+        if depth == 1 and len(txt) <= 95:
             return ('bullet', 0, rest)
-    if is_all_caps_heading(line):
-        return ('heading', 2, line)
-    return ('body', 0, line)
+        if depth == 1:
+            # Long numbered paragraph: keep the number so parse_sections
+            # can split a merged scenario heading from its body.
+            return ('body', 0, txt)
+    if is_all_caps_heading(txt):
+        return ('heading', 2, txt)
+    return ('body', 0, txt)
+
+
+INCOMPLETE_HEADING_RE = re.compile(
+    r'\b(your|the|a|an|to|for|with|of|and|or|that|unnecessary|without|'
+    r"you'll|be|is|are|will|would|can|could|should)$", re.I)
 
 
 def parse_sections(text):
-    lines = [clean_line(l) for l in text.replace('\r\n', '\n').split('\n')]
+    text = repair_split_words(text.replace('\r\n', '\n'))
+    lines = [clean_line(l) for l in text.split('\n')]
+    # A contents page lists chapters ahead; its entries (numbered,
+    # dot-leader, ALL-CAPS) must all be dropped until the first real
+    # chapter. Copyright front matter, by contrast, ends at the first
+    # real heading (author's note / how-to-use are kept as intro slides).
+    has_chapter = any(classify(l)[0] == 'chapter' for l in lines if l)
     chapters = [{'title': None, 'subtitle': '', 'sections': []}]
     chapter = chapters[0]
     section = None
     pending_subtitle = False
     skipping_front = False
+    skipping_contents = False
 
     def new_section(title, level):
         nonlocal section
@@ -162,24 +204,51 @@ def parse_sections(text):
         chapter['sections'].append(section)
         return section
 
-    for line in lines:
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        idx += 1
         if not line:
             continue
         kind, level, txt = classify(line)
         if kind == 'skip':
             continue
         if kind == 'frontmatter':
-            # Drop copyright/contents entirely; resume at next real heading.
-            skipping_front = True
+            # Drop copyright/contents/connect entirely.
+            if CONTENTS_RE.match(txt) and has_chapter:
+                skipping_contents = True
+            else:
+                skipping_front = True
             section = None
             continue
+        if skipping_contents:
+            if kind != 'chapter':
+                continue
+            skipping_contents = False
         if skipping_front:
-            # Contents entries look like numbered headings; only a chapter
-            # or an ALL-CAPS heading ends front matter.
-            if kind == 'chapter' or (kind == 'heading' and is_all_caps_heading(line)):
+            if kind == 'chapter' or (kind == 'heading' and is_all_caps_heading(txt)):
                 skipping_front = False
             else:
                 continue
+        # Heading split across lines: "ONE MORE THING: DON'T LET TEMPLATES
+        # REPLACE YOUR" + "VOICE", or a heading ending mid-phrase whose
+        # continuation starts the next body line ("...without unnecessary"
+        # + "apologies or pressure. ...").
+        if kind == 'heading' and INCOMPLETE_HEADING_RE.search(txt):
+            while idx < len(lines) and not lines[idx]:
+                idx += 1
+            if idx < len(lines):
+                nkind, _, ntxt = classify(lines[idx])
+                if nkind == 'heading' and len(ntxt.split()) <= 4:
+                    txt = f"{txt} {ntxt}"
+                    idx += 1
+                elif nkind == 'body' and ntxt[:1].islower():
+                    first, _, rest = ntxt.partition('. ')
+                    if len(first.split()) <= 6:
+                        txt = f"{txt} {first}"
+                        lines[idx] = rest
+                        if not rest:
+                            idx += 1
         if kind == 'chapter':
             m = CHAPTER_RE.match(txt)
             label = f"{m.group(1).title()} {m.group(2).title()}" if m else clean_title(txt)
@@ -191,7 +260,7 @@ def parse_sections(text):
             continue
         if pending_subtitle:
             pending_subtitle = False
-            if kind == 'heading' and is_all_caps_heading(line):
+            if kind == 'heading' and is_all_caps_heading(txt):
                 chapter['subtitle'] = clean_title(txt)
                 new_section(txt, 2)  # chapter intro text lives here
                 continue
@@ -201,6 +270,21 @@ def parse_sections(text):
             else:
                 new_section(txt, level)
             continue
+        # DOCX paragraphs sometimes merge a numbered scenario heading into
+        # its body: "04. When you need to request more time or an
+        # extension Maybe you have an assignment..." Split heading/body
+        # so the scenario gets its own slide, as in the PDF path.
+        if kind in ('body', 'bullet'):
+            m = (re.match(r'^(\d{1,2}\.\s+(?:When|How|What|Why|Where)\b[^.!?]{8,85}?)\s+'
+                          r'(Maybe|Perhaps|Professional|Polite|Warm|Short|Casual|Hello|You|'
+                          r'There|It|This|If|After|Before|Sometimes|Often|Many|Most|Some|When|'
+                          r'Your|The|Someone)\b(.*)$', txt)
+                 or re.match(r'^(\d{1,2}\.\s+[A-Z][A-Z ]+ — [^?]+\?)\s+(.*)$', txt))
+            if m and len(m.group(1).split()) <= 14:
+                new_section(m.group(1), 2)
+                rest = (m.group(2) + m.group(3)) if m.lastindex == 3 else m.group(2)
+                section['items'].append(('body', rest.strip()))
+                continue
         if section is None:
             new_section(None, 2)
         section['items'].append((kind, txt))
@@ -217,7 +301,19 @@ KEYWORDS = ('found', 'show', 'significant', 'therefore', 'however', 'effect', 'r
 def split_sentences(paragraph):
     p = re.sub(r'\b(e\.g|i\.e|et al|Dr|Mr|Mrs|Fig|No)\.', r'\1<DOT>', paragraph)
     p = re.sub(r'(\d)\.(\d)', r'\1<DOT>\2', p)
-    parts = re.split(r'(?<=[.!?])\s+(?=[A-Z0-9(])', p)
+    # Quote-aware: never split inside a quoted template, otherwise bullets
+    # end mid-quote ('...unable to open the file.') and fragments of the
+    # next template ('Direct "I wasn\'t.') become bullets of their own.
+    parts, start = [], 0
+    for m in re.finditer(r'(?<=[.!?])\s+(?=[A-Z0-9(])', p):
+        before = p[start:m.start()]
+        if before.count('"') % 2 == 1:
+            continue  # inside a straight-quoted passage
+        if before.count('“') > before.count('”'):
+            continue  # inside a curly-quoted passage
+        parts.append(p[start:m.start()])
+        start = m.end()
+    parts.append(p[start:])
     return [s.replace('<DOT>', '.').strip() for s in parts if len(s.strip()) > 25]
 
 
@@ -239,13 +335,25 @@ def shorten_citations(s):
     return re.sub(r'\s+', ' ', s).strip()
 
 
+def _close_quote(text):
+    """Close an excerpted quote so bullets never dangle mid-template."""
+    if text.count('"') % 2 == 1:
+        return text + '"'
+    if text.count('“') > text.count('”'):
+        return text + '”'
+    return text
+
+
 def trim_bullet(s, limit=None):
     limit = limit or CFG['bullet_chars']
     s = shorten_citations(s).strip(' ;,')
+    # Drop a leading closing-quote fragment from a template that started
+    # in the previous paragraph: 'Thank you for your patience." TFA tip...'
+    s = re.sub(r'^[^"]{0,80}[.!?]"[”]?\s+', '', s)
     if s and s[0].islower():
         s = s[0].upper() + s[1:]
     if len(s) <= limit:
-        return s
+        return _close_quote(s)
     # Keep trailing short citation if present
     cite = ''
     m = re.search(r'\s*(\([^)]*(?:19|20)\d{2}\))\.?$', s)
@@ -254,12 +362,30 @@ def trim_bullet(s, limit=None):
         s = s[:m.start()]
         limit -= len(cite)
     cut = s[:limit]
+    # Never cut mid-quote: if the cut lands inside a quoted template,
+    # either extend to the closing quote (when close) or cut before the
+    # quote opens, so bullets never end like '...open the file.' with
+    # the rest of the template missing.
+    if cut.count('"') % 2 == 1 or cut.count('“') > cut.count('”'):
+        close = min([i for i in (s.find('"', limit), s.find('”', limit)) if i != -1],
+                    default=-1)
+        if close != -1 and close <= limit + 70:
+            return s[:close + 1].rstrip(' ,;') + cite
+        open_at = max(cut.rfind('"'), cut.rfind('“'))
+        if open_at > limit * 0.4:
+            return cut[:open_at].rstrip(' ,;:') + cite + '.'
+    # Prefer a sentence boundary inside the limit. When that boundary is
+    # inside a quoted template, close the quote: the bullet is then a
+    # clean excerpt instead of ending mid-quote.
+    sent = max(cut.rfind('. '), cut.rfind('! '), cut.rfind('? '))
+    if sent > limit * 0.55:
+        return _close_quote(cut[:sent + 1]) + cite
     for sep in ('; ', ', ', ' — ', ' - ', ' which ', ' although ', ' and '):
         idx = cut.rfind(sep)
         if idx > limit * 0.55:
-            return cut[:idx].rstrip(' ,;') + cite + '.'
+            return _close_quote(cut[:idx].rstrip(' ,;') + '.') + cite
     idx = cut.rfind(' ')
-    return cut[:idx].rstrip(' ,;') + cite + '.'
+    return _close_quote(cut[:idx].rstrip(' ,;') + '.') + cite
 
 
 def sentence_score(sentence, index, total):
@@ -343,6 +469,9 @@ def chunk_bullets(bullets):
         chars += len(b)
     if current:
         slides.append(current)
+    # Rebalance a 1-bullet orphan tail: 4+1 becomes 3+2.
+    if len(slides) >= 2 and len(slides[-1]) == 1 and len(slides[-2]) > 2:
+        slides[-1].insert(0, slides[-2].pop())
     return slides
 
 
@@ -416,8 +545,14 @@ def section_notes(section, limit=1400):
     return notes[:limit].rsplit(' ', 1)[0] + ('…' if len(notes) > limit else '')
 
 
+STANDALONE_TITLE_RE = re.compile(
+    r'^(when|how|what|the quick|one more|a (quick|little|final)|accuracy|'
+    r'purpose|clarity|tone|timing)\b', re.I)
+
+
 def build_deck(text, title, options=None):
     depth = apply_options(options)
+    text = repair_split_words(text)
     chapters = parse_sections(text)
     sections = [s for c in chapters for s in c['sections'] if s['items']]
 
@@ -517,12 +652,21 @@ def build_deck(text, title, options=None):
                     continue
                 if CFG['merge_tiny'] and len(bullets) <= CFG['merge_tiny']:
                     if pending is None:
-                        pending = (s_title, list(bullets), section_notes(s))
+                        pending = (s_title, list(bullets), section_notes(s), s['level'])
                         continue
-                    # Keep accumulating tiny neighbours into one slide
+                    # Keep accumulating tiny neighbours into one slide.
+                    # Standalone topics (scenarios, checklist) keep both
+                    # names in the title so neither is swallowed.
                     lead_bullets = [trim_bullet(f"{s_title}: {bullets[0][0].lower() + bullets[0][1:]}")] + bullets[1:]
-                    pending = (pending[0], pending[1] + lead_bullets,
-                               (pending[2] + '\n\n' + section_notes(s)).strip())
+                    p_title, p_bullets = pending[0], list(pending[1])
+                    if pending[3] >= s['level'] and (STANDALONE_TITLE_RE.match(p_title) or STANDALONE_TITLE_RE.match(s_title)):
+                        if not p_bullets[0].lower().startswith(p_title.lower()[:20]):
+                            p_bullets[0] = trim_bullet(
+                                f"{p_title}: {p_bullets[0][0].lower() + p_bullets[0][1:]}")
+                        p_title = f"{p_title} & {s_title}"
+                    pending = (p_title, p_bullets + lead_bullets,
+                               (pending[2] + '\n\n' + section_notes(s)).strip(),
+                               pending[3])
                     if len(pending[1]) < 3:
                         continue
                     slides.append({'kind': 'content', 'title': pending[0],
@@ -531,7 +675,14 @@ def build_deck(text, title, options=None):
                     pending = None
                     continue
                 if pending:
-                    merged_title = pending[0] if len(pending[1]) >= len(bullets) else s_title
+                    # Parent heading wins ("How to Use This Toolkit" over
+                    # its "Here's how..." subsection); standalone topics
+                    # keep both names in the merged title.
+                    if pending[3] >= s['level'] and STANDALONE_TITLE_RE.match(pending[0]):
+                        merged_title = f"{pending[0]} & {s_title}"
+                    else:
+                        merged_title = (pending[0] if pending[3] < s['level']
+                                        or len(pending[1]) >= len(bullets) else s_title)
                     first = pending[1][0]
                     lead = '' if (merged_title == pending[0]
                                   or first.lower().startswith(pending[0].lower()[:20])) else pending[0] + ': '
@@ -562,8 +713,21 @@ def build_deck(text, title, options=None):
                                        'bullets': aim_bullets})
                     aim_done = True
             if pending:
-                slides.append({'kind': 'content', 'title': pending[0],
-                               'bullets': pending[1], 'notes': pending[2]})
+                # 1-bullet orphan at chapter end (e.g. a short reminder):
+                # fold into the previous slide with a lead-in instead of
+                # leaving a near-empty slide.
+                if (len(pending[1]) == 1 and slides
+                        and ('reminder' in pending[0].lower() or not STANDALONE_TITLE_RE.match(pending[0]))
+                        and slides[-1]['kind'] in ('content', 'cards')
+                        and len(slides[-1].get('bullets', [])) <= 5):
+                    lead = pending[1][0]
+                    slides[-1]['bullets'] = slides[-1]['bullets'] + [
+                        trim_bullet(f"{pending[0]}: {lead[0].lower() + lead[1:]}")]
+                    slides[-1]['notes'] = ((slides[-1].get('notes') or '')
+                                           + '\n\n' + pending[2]).strip()
+                else:
+                    slides.append({'kind': 'content', 'title': pending[0],
+                                   'bullets': pending[1], 'notes': pending[2]})
 
     slides.append({'kind': 'closing', 'title': 'Thank You',
                    'subtitle': 'Questions & Discussion',
@@ -594,7 +758,7 @@ def build_deck(text, title, options=None):
 ICON_RULES = [
     ('sleep', ('sleep', 'insomnia', 'dream', 'circadian', 'fatigue', 'apnea', 'narcolepsy')),
     ('brain', ('brain', 'cognitive', 'cognition', 'memory', 'mental', 'psycholog*', 'behaviour', 'behavior', 'behavioural', 'behavioral', 'mind', 'anxiety', 'depression')),
-    ('heart', ('health', 'disease', 'patient', 'medical', 'clinical', 'symptom', 'treatment', 'therapy', 'disorder')),
+    ('heart', ('appreciation', 'gratitude', 'thank', 'health', 'disease', 'patient', 'medical', 'clinical', 'symptom', 'treatment', 'therapy', 'disorder')),
     ('shield', ('security', 'protect*', 'safety', 'privacy', 'threat', 'attack', 'phish*', 'cyber*')),
     ('code', ('software', 'code', 'coding', 'programming', 'computer', 'technology', 'algorithm', 'developer')),
     ('money', ('money', 'cost', 'budget', 'price', 'finance', 'financial', 'income', 'expense', 'payment', 'naira', 'revenue')),
@@ -607,10 +771,10 @@ ICON_RULES = [
     ('chart', ('result', 'finding', 'data', 'statistic*', 'analysis', 'prevalence', 'rate', 'survey', 'chart', 'figure')),
     ('check', ('conclusion', 'recommend*', 'summary', 'outcome', 'solution', 'success')),
     ('book', ('reference', 'bibliography', 'literature', 'theory')),
-    ('clock', ('schedule', 'duration', 'deadline', 'timeline')),
+    ('clock', ('following up', 'follow up', 'timing', 'schedule', 'duration', 'deadline', 'timeline')),
     ('bulb', ('idea', 'innovation', 'creative', 'insight', 'discover*', 'invention')),
     ('search', ('search', 'investigat*', 'examin*', 'assess*', 'evaluat*', 'observ*')),
-    ('mail', ('email', 'mail', 'message', 'communication', 'contact')),
+    ('mail', ('email', 'mail', 'message', 'communication', 'contact', 'request', 'asking', 'conversation', 'send')),
     ('list', ('outline', 'agenda', 'overview', 'introduction', 'background', 'scope')),
     ('scale', ('law', 'legal', 'policy', 'ethic*', 'regulation')),
     ('home', ('home', 'house', 'family', 'environment')),

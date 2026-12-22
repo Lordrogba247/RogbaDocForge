@@ -20,7 +20,7 @@ export function buildHtmlDocument(rawText, opts = {}) {
   const tocOn = !!opts.toc;
   let tableCount = 0;
   const accent = opts.brandAccent || "#6d28d9";
-  const headingColor = "#1e1b4b";
+  const headingColor = opts.headingColor || "#000000";
   const font = opts.font || "Arial,Helvetica,sans-serif";
   const dir = opts.rtl ? "rtl" : "ltr";
   const alignCss = opts.align === "justify" ? "justify" : opts.align === "center" ? "center" : opts.align === "right" ? "right" : (opts.rtl ? "right" : "left");

@@ -74,6 +74,16 @@ try:
     st.paragraph_format.line_spacing = spacing
     st.paragraph_format.space_after = Pt(6)
     accent = RGBColor.from_string(theme['accent'])
+    heading_color = RGBColor.from_string(theme['heading'])  # black by default (modern theme)
+    for _hs in ('Title', 'Heading 1', 'Heading 2', 'Heading 3'):
+        try:
+            doc.styles[_hs].font.color.rgb = heading_color
+        except Exception:
+            pass
+    def _colour_heading(h):
+        for rr in h.runs:
+            rr.font.color.rgb = heading_color
+        return h
     if brand_accent:
         try:
             accent = RGBColor.from_string(brand_accent.lstrip('#'))
@@ -113,7 +123,7 @@ try:
         br.bold = True
         br.font.color.rgb = accent
         bar.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        h = doc.add_heading(title, level=0)
+        h = _colour_heading(doc.add_heading(title, level=0))
         h.alignment = WD_ALIGN_PARAGRAPH.CENTER
         if cover_name:
             pn = doc.add_paragraph()
@@ -125,10 +135,10 @@ try:
             pd.add_run(cover_date)
         doc.add_page_break()
     else:
-        h = doc.add_heading(title, level=0)
+        h = _colour_heading(doc.add_heading(title, level=0))
         h.alignment = WD_ALIGN_PARAGRAPH.CENTER
     if want_toc:
-        doc.add_heading("Table of Contents", level=1)
+        _colour_heading(doc.add_heading("Table of Contents", level=1))
         for d in detected:
             if d['level'] > 0:
                 tp = doc.add_paragraph(style='List Bullet')
@@ -182,15 +192,13 @@ try:
             line = ' | '.join(rows[0])
         lvl = d['level']
         if lvl == 1:
-            hh = doc.add_heading(line, level=1)
-            for rr in hh.runs:
-                rr.font.color.rgb = accent
+            _colour_heading(doc.add_heading(line, level=1))
             continue
         if lvl == 2:
-            doc.add_heading(line, level=2)
+            _colour_heading(doc.add_heading(line, level=2))
             continue
         if lvl == 3:
-            doc.add_heading(line, level=3)
+            _colour_heading(doc.add_heading(line, level=3))
             continue
         if re.match(r'^[\-\*\u2022]\s+', line):
             p = doc.add_paragraph(style='List Bullet')

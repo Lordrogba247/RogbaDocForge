@@ -77,7 +77,7 @@ ACADEMIC = {
     'harvard': {'font': 'Arial', 'size': 11, 'spacing': 1.5, 'margin_cm': 2.54},
 }
 THEMES = {
-    'modern': {'accent': '6D28D9', 'heading': '1E1B4B'},
+    'modern': {'accent': '6D28D9', 'heading': '000000'},  # default headings black; other themes colour them
     'classic': {'accent': '7C2D12', 'heading': '111827'},
     'minimal': {'accent': '111827', 'heading': '111827'},
     'corporate': {'accent': '0F3460', 'heading': '0F3460'},

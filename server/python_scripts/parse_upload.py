@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Parse uploaded .txt/.md/.html/.csv/.docx/.pdf into plain text."""
 import sys, os, re, html as htmlmod
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from text_repair import repair_split_words
 
 def parse_txt(path):
     for enc in ("utf-8", "utf-8-sig", "latin-1"):
@@ -42,6 +44,16 @@ def parse_docx(path):
             if not t:
                 continue
             style = (p.style.name or '').lower()
+            # PDF->Word round-trips bake page numbers into paragraph
+            # starts: "12 SECTION ONE", "15 04. When you need...",
+            # "13 When the favour requires...". Strip them so DOCX
+            # structure matches the original document.
+            if 'heading' in style:
+                t = re.sub(r'^\d{1,3}\s+(?=[A-Z])', '', t)
+            elif re.match(r'^\d{1,3}\s+\d{1,2}\.\s', t):
+                t = re.sub(r'^\d{1,3}\s+', '', t)
+            elif len(t) > 80 and re.match(r'^\d{1,3}\s+[A-Z✓☐□]', t):
+                t = re.sub(r'^\d{1,3}\s+', '', t)
             if 'heading 1' in style:
                 parts.append('# ' + t)
             elif 'heading 2' in style:
@@ -57,7 +69,7 @@ def parse_docx(path):
         for tbl in doc.tables:
             for row in tbl.rows:
                 parts.append(' | '.join(c.text.strip() for c in row.cells))
-        return '\n'.join(parts)
+        return repair_split_words('\n'.join(parts))
     except ImportError as e:
         print("need python-docx: " + str(e), file=sys.stderr)
         sys.exit(2)
@@ -143,7 +155,7 @@ def parse_pdf(path):
             sys.exit(2)
     try:
         r = PdfReader(path)
-        return clean_pdf_pages([(pg.extract_text() or "") for pg in r.pages])
+        return repair_split_words(clean_pdf_pages([(pg.extract_text() or "") for pg in r.pages]))
     except Exception as e:
         print("pdf parse failed: " + str(e), file=sys.stderr)
         sys.exit(1)
