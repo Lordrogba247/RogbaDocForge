@@ -1,9 +1,13 @@
 import { z } from "zod";
 import { publicProcedure, router } from "../_core/trpc";
 import { grammarCheck, rewriteText, autoSummary } from "../../shared/aiTools.js";
-import { generateOutline, formatCitation, similarityHint } from "../../shared/aiTools.js";
+import { generateOutline, formatCitation, similarityHint, generateDocument, polishDocumentStructure } from "../../shared/aiTools.js";
 
-async function tryLLM(system, user, maxTokens = 800) {
+const DOC_SYSTEM = `You are RogbaDox AI, an expert professional document writer and editor.
+Write polished, publish-ready documents: clear title, logical heading hierarchy (Markdown # for the title, ## for sections, ### for subsections), short focused paragraphs, bullet lists where they aid scanning, and a confident professional tone.
+Rules: never invent facts, names, dates, statistics, or references. Where personal or unknown details are needed, insert a clear placeholder in [square brackets]. Keep the writer's meaning and facts intact when editing. Use consistent spelling and punctuation. Avoid em dashes. Return only the document text, with no preamble, explanation, or code fences.`;
+
+async function tryLLM(system, user, maxTokens = 800, temperature = 0.4) {
   try {
     const mod = await import("../_core/llm.js");
     if (!mod.invokeLLM) return null;
@@ -13,6 +17,7 @@ async function tryLLM(system, user, maxTokens = 800) {
         { role: "user", content: user },
       ],
       maxTokens,
+      temperature,
     });
     const text = res?.choices?.[0]?.message?.content;
     if (typeof text === "string" && text.trim()) return text.trim();
@@ -28,7 +33,7 @@ export const aiRouter = router({
     tone: z.enum(["formal", "friendly", "none"]).optional().default("formal"),
   })).mutation(async ({ input }) => {
     const llm = await tryLLM(
-      "You are a proofreader. Fix spelling/grammar, apply the requested tone. Return ONLY JSON: {\"fixed\": \"...\", \"issues\": [{\"type\":\"...\",\"original\":\"...\",\"suggestion\":\"...\"}]}",
+      DOC_SYSTEM + " Proofread the text: fix spelling, grammar, punctuation, capitalisation, and paragraph structure, and apply the requested tone without changing facts. Return ONLY valid JSON: {\"fixed\": \"...\", \"issues\": [{\"type\":\"...\",\"original\":\"...\",\"suggestion\":\"...\"}]}",
       `Tone: ${input.tone}\nText:\n${input.text.slice(0, 8000)}`,
       1200
     );
@@ -48,7 +53,7 @@ export const aiRouter = router({
     mode: z.enum(["professional", "shorter", "clearer"]).optional().default("professional"),
   })).mutation(async ({ input }) => {
     const llm = await tryLLM(
-      `Rewrite to be more ${input.mode}. Keep meaning, same language. Return ONLY the rewritten text.`,
+      DOC_SYSTEM + ` Rewrite the text to be more ${input.mode}, with professional structure: a clear opening, logical flow, strong verbs, and tidy headings or lists if the original has them. Keep every fact, name, and number unchanged, in the same language.`,
       input.text.slice(0, 8000), 1200
     );
     if (llm) return { text: llm, source: "ai" };
@@ -60,7 +65,7 @@ export const aiRouter = router({
     sentences: z.number().min(1).max(8).optional().default(4),
   })).mutation(async ({ input }) => {
     const llm = await tryLLM(
-      `Write a concise executive summary/abstract in ${input.sentences} sentences or fewer. Return ONLY the summary.`,
+      DOC_SYSTEM + ` Write a concise executive summary in ${input.sentences} sentences or fewer: purpose first, then key points, then the conclusion or call to action. Do not add information that is not in the text.`,
       input.text.slice(0, 10000), 600
     );
     if (llm) return { text: llm, source: "ai" };
@@ -72,7 +77,7 @@ export const aiRouter = router({
     docType: z.string().optional().default("proposal"),
   })).mutation(async ({ input }) => {
     const llm = await tryLLM(
-      `Create a draft ${input.docType} outline for the topic. Include section headers and 1-line prompts under each. Return ONLY the outline.`,
+      DOC_SYSTEM + ` Create a professional ${input.docType} outline for the topic: a title, numbered ## section headings in a logical order, and under each heading 2 to 3 short bullet prompts saying exactly what to write there.`,
       input.topic, 800
     );
     if (llm) return { text: llm, source: "ai" };
@@ -84,11 +89,33 @@ export const aiRouter = router({
     style: z.enum(["apa", "mla", "harvard"]).optional().default("apa"),
   })).mutation(async ({ input }) => {
     const llm = await tryLLM(
-      `Format this raw reference into proper ${input.style.toUpperCase()} style. Return ONLY the formatted citation.`,
+      DOC_SYSTEM + ` Format this raw reference into correct ${input.style.toUpperCase()} citation style. Do not invent missing details; use [n.d.] or a bracketed placeholder where a detail is absent.`,
       input.raw, 300
     );
     if (llm) return { text: llm, source: "ai" };
     return { text: formatCitation(input.raw, input.style), source: "offline" };
+  }),
+
+  generateDocument: publicProcedure.input(z.object({
+    topic: z.string().min(1).max(500),
+    docType: z.enum(["proposal", "report", "thesis", "letter", "cv", "essay"]).optional().default("proposal"),
+    details: z.string().max(8000).optional().default(""),
+    tone: z.enum(["professional", "formal", "friendly"]).optional().default("professional"),
+    length: z.enum(["short", "standard", "detailed"]).optional().default("standard"),
+  })).mutation(async ({ input }) => {
+    const lengthGuide = { short: "about 400 to 600 words", standard: "about 800 to 1200 words", detailed: "about 1500 to 2200 words" }[input.length];
+    const llm = await tryLLM(
+      DOC_SYSTEM + ` Write a complete ${input.docType} in a ${input.tone} tone, ${lengthGuide}. Structure it with a title and ## section headings appropriate to a ${input.docType}, an opening that states the purpose, well developed body sections, and a strong closing with a clear next step. Use the writer's details below where provided; use [bracketed placeholders] for anything personal or unknown instead of inventing it.`,
+      `Topic or title: ${input.topic}\n\nWriter's details and notes:\n${input.details || "(none provided)"}`,
+      input.length === "detailed" ? 3500 : 2200,
+      0.55
+    );
+    if (llm) return { text: polishDocumentStructure(llm), source: "ai" };
+    const draft = generateDocument(input.topic, input.docType);
+    const withDetails = input.details.trim()
+      ? draft + "\n\n## Your Notes\n\n" + polishDocumentStructure(input.details)
+      : draft;
+    return { text: withDetails, source: "offline", note: "Offline draft scaffold. Set BUILT_IN_FORGE_API_KEY on the server for full AI writing." };
   }),
 
   similarity: publicProcedure.input(z.object({

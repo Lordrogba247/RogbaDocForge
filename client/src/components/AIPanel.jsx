@@ -6,7 +6,8 @@ import { SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
-import { Wand2, Loader2, Check } from "lucide-react";
+import { Wand2, Loader2, Check, Sparkles } from "lucide-react";
+import { Textarea } from "@/components/ui/textarea";
 
 export default function AIPanel({ text, setText }) {
   const [tone, setTone] = useState("formal");
@@ -24,6 +25,11 @@ export default function AIPanel({ text, setText }) {
   const outlineM = trpc.ai.outline.useMutation();
   const citeM = trpc.ai.cite.useMutation();
   const simM = trpc.ai.similarity.useMutation();
+  const docM = trpc.ai.generateDocument.useMutation();
+  const [docTopic, setDocTopic] = useState("");
+  const [docKind, setDocKind] = useState("proposal");
+  const [docDetails, setDocDetails] = useState("");
+  const [docLength, setDocLength] = useState("standard");
 
   const run = async (key, fn) => {
     setBusy(key); setResult(""); setIssues([]);
@@ -59,7 +65,8 @@ export default function AIPanel({ text, setText }) {
         <Wand2 className="w-4 h-4" /> Improve your writing with AI
       </h3>
       <Tabs defaultValue="fix">
-        <TabsList>
+        <TabsList className="flex flex-wrap h-auto justify-start gap-1">
+          <TabsTrigger value="write">Write document</TabsTrigger>
           <TabsTrigger value="fix">Fix grammar</TabsTrigger>
           <TabsTrigger value="rewrite">Rewrite</TabsTrigger>
           <TabsTrigger value="sum">Summarize</TabsTrigger>
@@ -67,6 +74,35 @@ export default function AIPanel({ text, setText }) {
           <TabsTrigger value="cite">References</TabsTrigger>
           <TabsTrigger value="sim">Check originality</TabsTrigger>
         </TabsList>
+        <TabsContent value="write" className="space-y-3">
+          <p className="text-xs text-muted-foreground">Describe what you need and RogbaDox AI will draft a complete, professional document with headings. Add your own facts and details so it sounds like you.</p>
+          <Input placeholder="Document title or topic, e.g. Proposal for a school website" value={docTopic} onChange={(e) => setDocTopic(e.target.value)} aria-label="Document topic" />
+          <Textarea placeholder="Your details and notes (optional): names, dates, prices, key points..." value={docDetails} onChange={(e) => setDocDetails(e.target.value)} aria-label="Document details" className="min-h-20" />
+          <div className="flex flex-wrap gap-2 items-center">
+            <Select value={docKind} onValueChange={setDocKind}>
+              <SelectTrigger className="w-36" aria-label="Document type"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="proposal">Proposal</SelectItem>
+                <SelectItem value="report">Report</SelectItem>
+                <SelectItem value="thesis">Thesis</SelectItem>
+                <SelectItem value="letter">Letter</SelectItem>
+                <SelectItem value="cv">CV</SelectItem>
+                <SelectItem value="essay">Essay</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select value={docLength} onValueChange={setDocLength}>
+              <SelectTrigger className="w-32" aria-label="Document length"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="short">Short</SelectItem>
+                <SelectItem value="standard">Standard</SelectItem>
+                <SelectItem value="detailed">Detailed</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button size="sm" disabled={busy !== null || !docTopic.trim()} onClick={() => run("doc", () => docM.mutateAsync({ topic: docTopic, docType: docKind, details: docDetails, length: docLength }))}>
+              {busy === "doc" ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Sparkles className="w-3 h-3 mr-1" />}Write my document
+            </Button>
+          </div>
+        </TabsContent>
         <TabsContent value="fix" className="space-y-2">
           <div className="flex gap-2 items-center">
             <Select value={tone} onValueChange={setTone}>
@@ -133,12 +169,12 @@ export default function AIPanel({ text, setText }) {
         </TabsContent>
         <TabsContent value="sim" className="space-y-2">
           {btn("sim", "Check similarity hint", () => simM.mutateAsync({ text }))}
-          <p className="text-[11px] text-muted-foreground">Heuristic only — not a real plagiarism detector.</p>
+          <p className="text-[11px] text-muted-foreground">Heuristic only, not a real plagiarism detector.</p>
         </TabsContent>
       </Tabs>
       {result && (
         <div className="rounded-lg border bg-card p-3 space-y-2">
-          <p className="text-xs whitespace-pre-wrap max-h-48 overflow-auto">{result.slice(0, 4000)}</p>
+          <p className="text-sm leading-relaxed whitespace-pre-wrap max-h-72 overflow-auto">{result.slice(0, 4000)}</p>
           <div className="flex gap-2">
             <Button size="sm" onClick={apply}><Check className="w-3 h-3 mr-1" />Apply to editor</Button>
             <Button size="sm" variant="outline" onClick={() => { navigator.clipboard?.writeText(result); toast.success("Copied"); }}>Copy</Button>

@@ -4,9 +4,13 @@ import * as db from "../db";
 import { ENV } from "./env";
 
 function createSupabaseServerClient() {
-  console.log("[Auth] Supabase client initialized with URL:", ENV.supabaseUrl || "(missing)");
   if (!ENV.supabaseUrl || !ENV.supabaseAnonKey) {
-    console.error("[Auth] ERROR: VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are not configured! Set them in your .env file.");
+    // Do NOT call createClient("", "") here: it throws "supabaseUrl is
+    // required" at import time and takes the whole server down, so every
+    // login and history request fails. Return null and let auth fail
+    // gracefully with a clear log line instead.
+    console.error("[Auth] VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY are not configured. Login and history are disabled until they are set (see .env.example).");
+    return null;
   }
   return createClient(ENV.supabaseUrl, ENV.supabaseAnonKey);
 }
@@ -29,10 +33,10 @@ class SDKServer {
       console.warn("[ServerAuth] Missing access token in request");
       return null;
     }
+    if (!this.supabase) return null;
     try {
       const { data, error } = await this.supabase.auth.getUser(accessToken);
       if (error || !data?.user) {
-        console.warn("[ServerAuth] Token verification failed — error:", error?.message, "| token prefix:", accessToken.substring(0, 20) + "...", "| data.user present:", Boolean(data?.user));
         return null;
       }
       console.log("[ServerAuth] Token verification succeeded — user id:", data.user.id, "| email:", data.user.email);
@@ -54,7 +58,7 @@ class SDKServer {
     let accessToken;
     if (typeof authHeader === "string" && authHeader.startsWith("Bearer ")) {
       accessToken = authHeader.slice(7);
-      console.log("[ServerAuth] Received Bearer token (prefix:", accessToken.substring(0, 20) + "...)");
+      
     } else {
       console.warn("[ServerAuth] No Authorization header or not a Bearer token. Header present:", Boolean(authHeader));
     }

@@ -81,6 +81,26 @@ function runPythonScript(scriptName, args) {
 // userId is now optional (null for anonymous/guest visitors). The file is
 // still generated and returned either way — only the "save to history in
 // the database" step is skipped when there's no logged-in user.
+
+// Save a generated file to the signed-in user's history. Returns true only
+// when a row was actually written. Never throws: a history failure must not
+// lose the file the user just generated, but it must be reported honestly
+// (savedToHistory) instead of silently pretending it was saved.
+async function persistToHistory({ userId, format, text, fileName, url, key, inline }) {
+  if (!userId) return { savedToHistory: false, historyNote: "Sign in to save documents to your history." };
+  if (inline) return { savedToHistory: false, historyNote: "File storage is not configured on the server (SUPABASE_SERVICE_ROLE_KEY), so this file could not be saved to history." };
+  try {
+    const db = await getDb();
+    if (!db) return { savedToHistory: false, historyNote: "Database is not configured on the server (DATABASE_URL), so this file could not be saved to history." };
+    await db.insert(conversions).values({
+      userId, format, text: text.substring(0, 10000), fileName, fileUrl: url, fileKey: key
+    });
+    return { savedToHistory: true, historyNote: null };
+  } catch (err) {
+    console.error("[History] Failed to save conversion:", err);
+    return { savedToHistory: false, historyNote: "Your file was generated, but saving it to history failed. Please try again." };
+  }
+}
 function safeFileName(title, ext) {
   const base = (title || "Document").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80) || "Document";
   return `${base}.${ext}`;
@@ -106,22 +126,8 @@ async function saveGeneratedFile(userId, format, text, title, scriptName, output
     // Anonymous conversions get filed under a shared "guest" folder in
     // storage since there's no userId to namespace them by.
     const storageKey = `conversions/${userId ?? "guest"}/${outputId}_${outputFileName}`;
-    const {
-      url
-    } = await storagePut(storageKey, fileBuffer, mimeType);
-    if (userId) {
-      const db = await getDb();
-      if (db) {
-        await db.insert(conversions).values({
-          userId,
-          format,
-          text: text.substring(0, 10000),
-          fileName: outputFileName,
-          fileUrl: url,
-          fileKey: storageKey
-        });
-      }
-    }
+    const { url, inline } = await storagePut(storageKey, fileBuffer, mimeType);
+    const history = await persistToHistory({ userId, format, text, fileName: outputFileName, url, key: storageKey, inline });
     try {
       fs.unlinkSync(inputPath);
       fs.unlinkSync(outputPath);
@@ -129,7 +135,8 @@ async function saveGeneratedFile(userId, format, text, title, scriptName, output
     return {
       url,
       key: storageKey,
-      fileName: outputFileName
+      fileName: outputFileName,
+      ...history
     };
   } catch (err) {
     try {
@@ -199,14 +206,9 @@ export const conversionRouter = router({
       const outputFileName = safeFileName(title, ext);
       const outputId = crypto.randomUUID();
       const storageKey = `conversions/${userId ?? "guest"}/${outputId}_${outputFileName}`;
-      const { url } = await storagePut(storageKey, Buffer.from(content, "utf-8"), mime);
-      if (userId) {
-        const db = await getDb();
-        if (db) {
-          await db.insert(conversions).values({ userId, format, text: text.substring(0, 10000), fileName: outputFileName, fileUrl: url, fileKey: storageKey });
-        }
-      }
-      return { url, fileName: outputFileName };
+      const { url, inline } = await storagePut(storageKey, Buffer.from(content, "utf-8"), mime);
+      const history = await persistToHistory({ userId, format, text, fileName: outputFileName, url, key: storageKey, inline });
+      return { url, fileName: outputFileName, ...history };
     }
     const config = {
       docx: {
@@ -234,7 +236,9 @@ export const conversionRouter = router({
     const result = await saveGeneratedFile(userId, format, text, title, cfg.script, cfg.ext, cfg.mime, options || {});
     return {
       url: result.url,
-      fileName: result.fileName
+      fileName: result.fileName,
+      savedToHistory: result.savedToHistory,
+      historyNote: result.historyNote
     };
   }),
   // publicProcedure: OCR extraction also works for anonymous visitors.
@@ -344,16 +348,13 @@ export const conversionRouter = router({
           const mime = isHtml ? "text/html" : "text/markdown";
           const fn = safeFileName(d.title, ext);
           const key = `conversions/${userId ?? "guest"}/${crypto.randomUUID()}_${fn}`;
-          const { url } = await storagePut(key, Buffer.from(content, "utf-8"), mime);
-          if (userId) {
-            const db = await getDb();
-            if (db) await db.insert(conversions).values({ userId, format, text: d.text.substring(0, 10000), fileName: fn, fileUrl: url, fileKey: key });
-          }
-          results.push({ title: d.title, ok: true, url, fileName: fn });
+          const { url, inline } = await storagePut(key, Buffer.from(content, "utf-8"), mime);
+          const history = await persistToHistory({ userId, format, text: d.text, fileName: fn, url, key, inline });
+          results.push({ title: d.title, ok: true, url, fileName: fn, ...history });
         } else {
           const cfg = cfgMap[format];
           const r = await saveGeneratedFile(userId, format, d.text, d.title, cfg.script, cfg.ext, cfg.mime, options || {});
-          results.push({ title: d.title, ok: true, url: r.url, fileName: r.fileName });
+          results.push({ title: d.title, ok: true, url: r.url, fileName: r.fileName, savedToHistory: r.savedToHistory, historyNote: r.historyNote });
         }
       } catch (e) {
         results.push({ title: d.title, ok: false, error: e.message || "failed" });
@@ -368,7 +369,7 @@ export const conversionRouter = router({
   }) => {
     const userId = ctx.user.id;
     const db = await getDb();
-    if (!db) return [];
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "History is unavailable because the database is not configured on the server (DATABASE_URL)." });
     const items = await db.select().from(conversions).where(eq(conversions.userId, userId)).orderBy(desc(conversions.createdAt)).limit(50);
     return items.map(item => ({
       id: item.id,

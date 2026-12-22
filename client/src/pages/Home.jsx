@@ -158,7 +158,12 @@ export default function Home() {
       });
       setDownloadUrl(result.url);
       setDownloadFileName(result.fileName);
-      toast.success(`${formatConfig[selectedFormat].label} file generated!`);
+      if (result.savedToHistory) {
+        toast.success(`${formatConfig[selectedFormat].label} file generated and saved to your history.`);
+      } else {
+        toast.success(`${formatConfig[selectedFormat].label} file generated!`);
+        if (result.historyNote) toast.info(result.historyNote);
+      }
     } catch (err) {
       toast.error(err.message || "Conversion failed. Please try again.");
     } finally {
@@ -181,8 +186,8 @@ export default function Home() {
       <div className="absolute inset-0 bg-gradient-to-br from-primary/5 via-background to-accent/10" />
       <div className="relative container py-12 lg:py-20">
         <div className="text-center max-w-3xl mx-auto">
-          <span className="rgdx-hero-badge">✨ Free • No sign-up needed to try but sign in to view your history</span>
-          <h1 className="font-display text-4xl lg:text-6xl font-bold tracking-tight text-foreground mt-4 mb-4">
+          <span className="rgdx-hero-badge">Free to try. Sign in to save your work to history</span>
+          <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-foreground mt-5 mb-4 text-balance">
             Turn rough text into polished documents
           </h1>
           <p className="text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed">
@@ -236,7 +241,7 @@ export default function Home() {
               What do you want to download? Pick <strong className="text-foreground">Word</strong> for editing, <strong className="text-foreground">PDF</strong> for sharing or printing.
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-              {Object.keys(formatConfig).map(fmt => <button key={fmt} onClick={() => {
+              {Object.keys(formatConfig).map(fmt => <button key={fmt} type="button" aria-pressed={selectedFormat === fmt} onClick={() => {
                 setSelectedFormat(fmt);
                 setDownloadUrl(null);
                 setDownloadFileName(null);
@@ -359,10 +364,10 @@ Bob, 25, London`} className="min-h-[280px] font-mono text-sm resize-y bg-seconda
 
           {/* Sign-in nudge (optional now — conversion works either way) */}
           {!isAuthenticated && <div className="mt-6 text-center">
-            <div className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-accent/50 border border-accent">
+            <div className="inline-flex flex-wrap justify-center items-center gap-2 px-5 py-3 rounded-2xl bg-accent/50 border border-accent max-w-full">
               <LogIn className="w-4 h-4 text-muted-foreground" />
               <span className="text-sm text-muted-foreground">
-                Want to keep your files? Sign in — it's free
+                Want to keep your files? Sign in, it is free
               </span>
               <Button variant="outline" size="sm" onClick={startLogin} className="ml-2">
                 Sign In

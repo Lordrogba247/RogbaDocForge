@@ -22,7 +22,8 @@ const formatColors = {
 };
 export default function History() {
   const {
-    isAuthenticated
+    isAuthenticated,
+    loading: authLoading
   } = useAuth();
   const historyQuery = trpc.conversion.getHistory.useQuery(undefined, {
     enabled: isAuthenticated
@@ -37,6 +38,9 @@ export default function History() {
       toast.error(err.message);
     }
   });
+  if (authLoading) {
+    return <div className="container py-8 max-w-4xl" aria-busy="true"><div className="space-y-3">{Array.from({ length: 4 }).map((_, i) => <div key={i} className="h-16 bg-muted/50 rounded-xl animate-pulse" />)}</div></div>;
+  }
   if (!isAuthenticated) {
     return <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4">
         <LogIn className="w-12 h-12 text-muted-foreground" />
@@ -58,7 +62,11 @@ export default function History() {
         </div>
       </div>
 
-      {historyQuery.isLoading ? <div className="space-y-3">
+      {historyQuery.isError ? <div role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/5 p-6 text-center">
+          <h3 className="font-display text-lg font-medium text-foreground mb-2">Could not load your history</h3>
+          <p className="text-muted-foreground text-sm mb-4">{historyQuery.error?.message || "Something went wrong. Please try again."}</p>
+          <Button variant="outline" onClick={() => historyQuery.refetch()}>Try again</Button>
+        </div> : historyQuery.isLoading ? <div className="space-y-3">
           {Array.from({
         length: 5
       }).map((_, i) => <div key={i} className="h-16 bg-muted/50 rounded-xl animate-pulse" />)}
@@ -66,7 +74,7 @@ export default function History() {
           <Clock className="w-12 h-12 text-muted-foreground/40 mx-auto mb-4" />
           <h3 className="font-display text-lg font-medium text-foreground mb-2">No documents yet</h3>
           <p className="text-muted-foreground text-sm mb-6">
-            Make your first polished file on the home page — it will show up here.
+            Make your first polished file on the home page and it will show up here.
           </p>
           <a href="/">
             <Button variant="outline">Make my first file</Button>
@@ -99,12 +107,12 @@ export default function History() {
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
-          }} className="text-primary hover:text-primary hover:bg-primary/10">
+          }} aria-label={`Download ${item.fileName}`} className="text-primary hover:text-primary hover:bg-primary/10">
                   <Download className="w-4 h-4" />
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => deleteMutation.mutate({
             id: item.id
-          })} className="text-destructive hover:text-destructive hover:bg-destructive/10">
+          })} aria-label={`Delete ${item.fileName} from history`} className="text-destructive hover:text-destructive hover:bg-destructive/10">
                   <Trash2 className="w-4 h-4" />
                 </Button>
               </div>

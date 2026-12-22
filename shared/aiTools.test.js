@@ -34,3 +34,19 @@ describe("ai tools offline engine", () => {
     expect(r.duplicateSentences).toBeGreaterThan(0);
   });
 });
+
+import { generateDocument, polishDocumentStructure } from "@shared/aiTools.js";
+describe("professional document generation", () => {
+  it("generates a structured proposal draft", () => {
+    const d = generateDocument("school website proposal", "proposal");
+    expect(d).toContain("# School Website Proposal");
+    expect(d).toContain("## Executive Summary");
+    expect(d).toContain("## Budget");
+    expect(d).toContain("[");
+  });
+  it("polishes headings and lists", () => {
+    const d = polishDocumentStructure("INTRODUCTION\n\n- first point\nhello   world , again");
+    expect(d).toContain("## Introduction");
+    expect(d).toContain("- First point");
+  });
+});

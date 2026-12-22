@@ -116,3 +116,122 @@ export function similarityHint(text) {
   };
 }
 
+
+// ---- Professional document structure (offline engine) ----
+// Turns rough notes into a clean, publishable structure: title case
+// headings, tidy paragraphs, consistent lists, no double spaces, and
+// sentences that start capitalised and end with punctuation.
+export function polishDocumentStructure(text) {
+  const lines = (text || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let blankRun = 0;
+  for (const raw of lines) {
+    let line = raw.replace(/\t/g, "  ").replace(/ {3,}/g, "  ").trimEnd();
+    const trimmed = line.trim();
+    if (!trimmed) {
+      blankRun++;
+      if (blankRun === 1 && out.length) out.push("");
+      continue;
+    }
+    blankRun = 0;
+    const heading = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      out.push(heading[1] + " " + titleCase(heading[2].replace(/:$/, "")));
+      continue;
+    }
+    if (/^[A-Z][A-Z0-9 ,&'/-]{3,60}$/.test(trimmed) && trimmed.split(" ").length <= 8) {
+      out.push("## " + titleCase(trimmed.toLowerCase()));
+      continue;
+    }
+    if (/^[-*\u2022]\s+/.test(trimmed)) {
+      out.push("- " + capitalise(trimmed.replace(/^[-*\u2022]\s+/, "")));
+      continue;
+    }
+    if (/^\d+[.)]\s+/.test(trimmed)) {
+      out.push(trimmed.replace(/^(\d+)[.)]\s+/, "$1. "));
+      continue;
+    }
+    out.push(capitalise(trimmed.replace(/\s+([,.!?;:])/g, "$1").replace(/([,.!?;:])([A-Za-z])/g, "$1 $2")));
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function titleCase(s) {
+  const small = new Set(["a", "an", "the", "and", "or", "of", "to", "in", "for", "on", "with"]);
+  return s.split(/\s+/).map((w, i) => {
+    const lower = w.toLowerCase();
+    if (i > 0 && small.has(lower)) return lower;
+    return lower.charAt(0).toUpperCase() + lower.slice(1);
+  }).join(" ");
+}
+function capitalise(s) {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+const DOC_BLUEPRINTS = {
+  proposal: [
+    ["Executive Summary", "State the problem, your proposed solution, and the main benefit in a few clear sentences."],
+    ["Background", "Explain the context, who is affected, and why this matters now."],
+    ["Objectives", "List the specific, measurable goals this proposal will achieve."],
+    ["Proposed Solution", "Describe what you will deliver, how it works, and why it is the right approach."],
+    ["Scope of Work", "List what is included, and note anything that is out of scope."],
+    ["Timeline", "Give the key phases with realistic dates or durations."],
+    ["Budget", "Break down the costs clearly, item by item, with a total."],
+    ["Expected Outcomes", "Describe the results the reader can expect and how success will be measured."],
+    ["Conclusion", "Summarise the value and state the next step you want the reader to take."],
+  ],
+  report: [
+    ["Abstract", "Summarise the purpose, method, key findings, and conclusion in one paragraph."],
+    ["Introduction", "Introduce the topic, the problem, and the aim of this report."],
+    ["Methodology", "Explain how information was gathered and analysed."],
+    ["Findings", "Present the main results, supported by facts, figures, or examples."],
+    ["Discussion", "Interpret the findings and explain what they mean in practice."],
+    ["Recommendations", "Give clear, practical actions based on the findings."],
+    ["Conclusion", "Restate the main point and the way forward."],
+    ["References", "List every source you cited, in a consistent style."],
+  ],
+  thesis: [
+    ["Abstract", "Summarise the study, methods, results, and contribution in one paragraph."],
+    ["Chapter 1: Introduction", "State the background, problem statement, objectives, research questions, and significance."],
+    ["Chapter 2: Literature Review", "Review relevant studies, theories, and gaps your work addresses."],
+    ["Chapter 3: Methodology", "Describe the research design, population, instruments, and analysis method."],
+    ["Chapter 4: Results and Discussion", "Present findings with tables or figures, then discuss them against the literature."],
+    ["Chapter 5: Summary, Conclusion and Recommendations", "Summarise findings, draw conclusions, and recommend next steps."],
+    ["References", "List all cited works in your required citation style."],
+  ],
+  letter: [
+    ["Subject", "Write a short, clear subject line."],
+    ["Opening", "Greet the reader and state the purpose of the letter in the first paragraph."],
+    ["Main Points", "Explain your request or message, one point per paragraph, with supporting details."],
+    ["Closing", "State what you would like to happen next and thank the reader for their time."],
+    ["Sign Off", "End politely with your full name, title, and contact details."],
+  ],
+  cv: [
+    ["Professional Summary", "Two or three lines on who you are, your strongest skills, and the value you bring."],
+    ["Core Skills", "List your most relevant technical and soft skills."],
+    ["Work Experience", "For each role: job title, organisation, dates, and achievement focused bullet points."],
+    ["Education", "Qualifications, institution, and year, most recent first."],
+    ["Projects", "Notable projects with links and the tools you used."],
+    ["Certifications", "Relevant certificates and training."],
+    ["References", "State that references are available on request, or list them with permission."],
+  ],
+  essay: [
+    ["Introduction", "Hook the reader, give brief background, and state your thesis clearly."],
+    ["Main Argument", "Present your strongest point with evidence and explanation."],
+    ["Supporting Points", "Add further points, each in its own paragraph with examples."],
+    ["Counterargument", "Acknowledge the opposing view and respond to it fairly."],
+    ["Conclusion", "Restate your thesis in fresh words and end with a strong final thought."],
+  ],
+};
+
+// Generates a complete, professional draft scaffold offline. Placeholders in
+// [brackets] mark exactly what the writer must personalise, so nothing is
+// invented and passed off as fact.
+export function generateDocument(topic, docType = "proposal", opts = {}) {
+  const title = titleCase((topic || "Untitled Document").trim()) || "Untitled Document";
+  const sections = DOC_BLUEPRINTS[docType] || DOC_BLUEPRINTS.proposal;
+  const author = opts.author ? `\n\n*Prepared by ${opts.author}*` : "";
+  const body = sections.map(([name, guide]) =>
+    `## ${name}\n\n[${guide}]\n`
+  ).join("\n");
+  return polishDocumentStructure(`# ${title}${author}\n\n${body}`);
+}

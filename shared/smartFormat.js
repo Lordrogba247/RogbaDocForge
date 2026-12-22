@@ -40,14 +40,24 @@ function isAllCapsHeading(line) {
   return line.split(/\s+/).length <= 12;
 }
 function numberedLevel(line) {
-  const m = line.match(/^(\d+(?:\.\d+){0,3})[\.\)\:\-]\s+\S/);
+  // Matches "1. INTRODUCTION", "1.1 Background", "2.3.1 Results".
+  // The old pattern required punctuation after the full number, so
+  // "1.1 Background" (space after 1.1) was never detected.
+  const m = line.match(/^(\d+(?:\.\d+){0,3})[.\):\-]?\s+(\S.*)$/);
   if (!m) return 0;
+  const rest = m[2].trim();
+  // A numbered list sentence is not a heading: headings are short and do
+  // not end with a full stop.
+  if (rest.split(/\s+/).length > 10 || /\.$/.test(rest)) return 0;
   return m[1].split(".").length;
 }
 export function detectHeadings(lines) {
   return lines.map((raw, idx) => {
     const line = (raw || "").trim();
     if (!line) return { line: raw, level: 0, reason: "blank" };
+    // Table rows and list items are body content, never headings.
+    if (line.includes("|")) return { line: raw, level: 0, reason: "table" };
+    if (/^[-*\u2022]\s+\S/.test(line)) return { line: raw, level: 0, reason: "list" };
     if (/^#{1,3}\s+\S/.test(line)) {
       const level = line.startsWith("### ") ? 3 : line.startsWith("## ") ? 2 : 1;
       return { line, level, reason: "markdown", text: line.replace(/^#{1,3}\s+/, "") };
@@ -60,8 +70,10 @@ export function detectHeadings(lines) {
     if (/:\s*$/.test(line) && line.length < 80) return { line, level: 2, reason: "colon", text: line.replace(/:\s*$/, "") };
     const prevBlank = idx === 0 || !((lines[idx - 1] || "").trim());
     const nextBlank = idx === lines.length - 1 || !((lines[idx + 1] || "").trim());
-    if (prevBlank && nextBlank && line.length < 60 && !/[.!?]$/.test(line)) return { line, level: 2, reason: "standalone", text: line };
-    if (idx < 3 && prevBlank && line.length < 90 && !/[.!?]$/.test(line)) return { line, level: 1, reason: "title", text: line };
+    const words = line.split(/\s+/);
+    const titleCased = words.length >= 2 && words.every(w => /^[A-Z0-9]/.test(w) || /^(a|an|the|and|or|of|to|in|for|on|with)$/i.test(w));
+    if (prevBlank && nextBlank && line.length < 60 && titleCased && !/[.!?]$/.test(line)) return { line, level: 2, reason: "standalone", text: line };
+    if (idx === 0 && prevBlank && line.length < 90 && !/[.!?]$/.test(line)) return { line, level: 1, reason: "title", text: line };
     return { line: raw, level: 0, reason: "body" };
   });
 }

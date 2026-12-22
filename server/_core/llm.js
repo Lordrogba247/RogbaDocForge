@@ -81,7 +81,7 @@ const normalizeToolChoice = (toolChoice, tools) => {
 const resolveApiUrl = () => ENV.forgeApiUrl && ENV.forgeApiUrl.trim().length > 0 ? `${ENV.forgeApiUrl.replace(/\/$/, "")}/v1/chat/completions` : "https://forge.manus.im/v1/chat/completions";
 const assertApiKey = () => {
   if (!ENV.forgeApiKey) {
-    throw new Error("OPENAI_API_KEY is not configured");
+    throw new Error("AI model is not configured: set BUILT_IN_FORGE_API_KEY (and optionally BUILT_IN_FORGE_API_URL and AI_MODEL).");
   }
 };
 const normalizeResponseFormat = ({
@@ -176,13 +176,18 @@ export async function invokeLLM(params) {
     thinking,
     reasoning,
     maxTokens,
-    max_tokens
+    max_tokens,
+    temperature
   } = params;
   const payload = {
     messages: messages.map(normalizeMessage)
   };
-  if (model) {
-    payload.model = model;
+  const resolvedModel = model || ENV.aiModel;
+  if (resolvedModel) {
+    payload.model = resolvedModel;
+  }
+  if (typeof temperature === "number") {
+    payload.temperature = temperature;
   }
   if (tools && tools.length > 0) {
     payload.tools = tools;

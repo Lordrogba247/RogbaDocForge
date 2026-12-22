@@ -8,13 +8,10 @@ import { ENV } from "./_core/env";
 const BUCKET = "conversions";
 
 let _supabaseAdmin = null;
+export const isStorageConfigured = Boolean(ENV.supabaseUrl && ENV.supabaseServiceRoleKey);
 function getSupabaseAdmin() {
   if (_supabaseAdmin) return _supabaseAdmin;
-  if (!ENV.supabaseUrl || !ENV.supabaseServiceRoleKey) {
-    throw new Error(
-      "Storage config missing: set VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (the service_role secret key from Supabase > Settings > API Keys)."
-    );
-  }
+  if (!isStorageConfigured) return null;
   // The service role key bypasses Row Level Security, so this client must
   // only ever be used on the server — never sent to the browser.
   _supabaseAdmin = createClient(ENV.supabaseUrl, ENV.supabaseServiceRoleKey);
@@ -33,6 +30,16 @@ function normalizeKey(relKey) {
 export async function storagePut(relKey, data, contentType = "application/octet-stream") {
   const supabase = getSupabaseAdmin();
   const key = normalizeKey(relKey);
+  if (!supabase) {
+    // Storage is not configured (no SUPABASE_SERVICE_ROLE_KEY). Instead of
+    // failing the whole conversion after the file was generated, return the
+    // file inline as a data URL so the user can still download it. History
+    // saving is skipped for inline files (see conversion router), because a
+    // data URL is not a durable link.
+    console.warn("[Storage] SUPABASE_SERVICE_ROLE_KEY not set. Returning file inline; it will not be saved to history.");
+    const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    return { key, url: `data:${contentType};base64,${buf.toString("base64")}`, inline: true };
+  }
   const { error } = await supabase.storage.from(BUCKET).upload(key, data, {
     contentType,
     upsert: true
@@ -43,12 +50,14 @@ export async function storagePut(relKey, data, contentType = "application/octet-
   const { data: publicUrlData } = supabase.storage.from(BUCKET).getPublicUrl(key);
   return {
     key,
-    url: publicUrlData.publicUrl
+    url: publicUrlData.publicUrl,
+    inline: false
   };
 }
 
 export async function storageGet(relKey) {
   const supabase = getSupabaseAdmin();
+  if (!supabase) throw new Error("Storage config missing: set VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.");
   const key = normalizeKey(relKey);
   const { data: publicUrlData } = supabase.storage.from(BUCKET).getPublicUrl(key);
   return {
@@ -59,6 +68,7 @@ export async function storageGet(relKey) {
 
 export async function storageGetSignedUrl(relKey) {
   const supabase = getSupabaseAdmin();
+  if (!supabase) throw new Error("Storage config missing: set VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.");
   const key = normalizeKey(relKey);
   const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(key, 60 * 60);
   if (error) {

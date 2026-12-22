@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { supabase } from "@/lib/supabaseClient";
+import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { Loader2, Mail, Lock } from "lucide-react";
+import { Loader2, Mail, Lock, Eye, EyeOff, AlertTriangle, FileText } from "lucide-react";
 
 export default function SignIn() {
   const [email, setEmail] = useState("");
@@ -11,6 +11,7 @@ export default function SignIn() {
   const [mode, setMode] = useState("signIn"); // "signIn" | "signUp"
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   const handleEmailAuth = async e => {
     e.preventDefault();
@@ -95,26 +96,36 @@ export default function SignIn() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4">
-      <div className="w-full max-w-sm">
+    <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center px-4 py-10 bg-gradient-to-br from-primary/10 via-background to-accent/20">
+      <div className="w-full max-w-md">
         <div className="text-center mb-8">
           <h1 className="font-display text-3xl font-bold tracking-tight text-foreground mb-2">
-            {mode === "signIn" ? "Welcome back to RogbaDox" : "Join RogbaDox — it's free"}
+            {mode === "signIn" ? "Welcome back to RogbaDox" : "Join RogbaDox, it is free"}
           </h1>
           <p className="text-sm text-muted-foreground">
             {mode === "signIn"
-              ? "Sign in to find all your polished files in one place."
-              : "Create a free account to save your files and favorite settings."}
+              ? "Sign in so every document you make is saved to your history."
+              : "Create a free account and your documents will be saved to your history automatically."}
           </p>
         </div>
 
-        <div className="bg-card border border-border rounded-2xl shadow-lg p-6 space-y-5">
+        {!isSupabaseConfigured && (
+          <div role="alert" className="mb-5 flex gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+            <p>
+              Sign-in is not configured on this deployment yet. Add
+              <strong> VITE_SUPABASE_URL</strong> and <strong>VITE_SUPABASE_ANON_KEY</strong> to
+              the environment variables, then redeploy. You can still use the converter without an account.
+            </p>
+          </div>
+        )}
+        <div className="bg-card/95 backdrop-blur border border-border rounded-3xl shadow-xl shadow-primary/10 p-6 sm:p-8 space-y-5">
           <Button
             type="button"
             variant="outline"
             className="w-full h-11 gap-2"
             onClick={handleGoogleAuth}
-            disabled={googleLoading}
+            disabled={googleLoading || !isSupabaseConfigured}
           >
             {googleLoading ? (
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -149,11 +160,12 @@ export default function SignIn() {
 
           <form onSubmit={handleEmailAuth} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-foreground flex items-center gap-2">
+              <label htmlFor="signin-email" className="text-sm font-medium text-foreground flex items-center gap-2">
                 <Mail className="w-4 h-4 text-muted-foreground" />
                 Email
               </label>
               <Input
+                id="signin-email"
                 type="email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
@@ -163,21 +175,33 @@ export default function SignIn() {
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-foreground flex items-center gap-2">
+              <label htmlFor="signin-password" className="text-sm font-medium text-foreground flex items-center gap-2">
                 <Lock className="w-4 h-4 text-muted-foreground" />
                 Password
               </label>
-              <Input
-                type="password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="••••••••"
-                autoComplete={mode === "signIn" ? "current-password" : "new-password"}
-                minLength={6}
-                required
-              />
+              <div className="relative">
+                <Input
+                  id="signin-password"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="Your password"
+                  autoComplete={mode === "signIn" ? "current-password" : "new-password"}
+                  minLength={6}
+                  required
+                  className="pr-11"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(v => !v)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-muted-foreground hover:text-foreground hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
-            <Button type="submit" className="w-full h-11" disabled={loading}>
+            <Button type="submit" className="w-full h-11 text-base font-semibold shadow-md shadow-primary/20" disabled={loading || !isSupabaseConfigured}>
               {loading ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : mode === "signIn" ? (
