@@ -72,31 +72,58 @@ class SDKServer {
     const name = supaUser.user_metadata?.full_name || supaUser.user_metadata?.name || (email ? email.split("@")[0] : "User");
     const loginMethod = this.deriveLoginMethod(supaUser.app_metadata);
     const signedInAt = new Date();
-    console.log("[ServerAuth] Looking up user row by openId:", openId);
-    let user = await db.getUserByOpenId(openId);
-    if (!user) {
-      console.log("[ServerAuth] No user row found for openId:", openId, "— creating row automatically");
-      await db.upsertUser({
-        openId,
-        name,
-        email,
-        loginMethod,
-        lastSignedIn: signedInAt
-      });
-      user = await db.getUserByOpenId(openId);
+    // The Supabase token verified, so this person IS signed in. The local
+    // MySQL user row is only needed for history/workspace persistence. If
+    // that database is down (e.g. Railway MySQL connection lost), do not
+    // throw: throwing here made auth.me return null, so the UI flickered
+    // back to "Sign in" one second after a successful login. Return an
+    // authenticated fallback user instead; procedures that need the
+    // numeric user.id check dbUnavailable and fail with a clear error.
+    const fallbackUser = {
+      id: null,
+      openId,
+      email,
+      name,
+      loginMethod,
+      role: "user",
+      dbUnavailable: true,
+      lastSignedIn: signedInAt
+    };
+    try {
+      console.log("[ServerAuth] Looking up user row by openId:", openId);
+      let user = await db.getUserByOpenId(openId);
       if (!user) {
-        console.warn("[ServerAuth] User row still not found after auto-creation for openId:", openId);
-        throw ForbiddenError("User row could not be created");
+        console.log("[ServerAuth] No user row found for openId:", openId, "— creating row automatically");
+        await db.upsertUser({
+          openId,
+          name,
+          email,
+          loginMethod,
+          lastSignedIn: signedInAt
+        });
+        user = await db.getUserByOpenId(openId);
+        if (!user) {
+          console.error("[ServerAuth] Database unavailable: user row could not be created/loaded for openId:", openId, "— returning authenticated fallback user; history/workspace need the database fixed.");
+          return fallbackUser;
+        }
+        console.log("[ServerAuth] User row created successfully for openId:", openId);
+      } else {
+        console.log("[ServerAuth] User row found for openId:", openId, "| email:", user.email);
+        try {
+          await db.upsertUser({
+            openId: user.openId,
+            lastSignedIn: signedInAt
+          });
+        } catch (error) {
+          // A failed lastSignedIn touch must not log the user out.
+          console.warn("[ServerAuth] Could not update lastSignedIn (database issue):", error?.message ?? error);
+        }
       }
-      console.log("[ServerAuth] User row created successfully for openId:", openId);
-    } else {
-      console.log("[ServerAuth] User row found for openId:", openId, "| email:", user.email);
-      await db.upsertUser({
-        openId: user.openId,
-        lastSignedIn: signedInAt
-      });
+      return user;
+    } catch (error) {
+      console.error("[ServerAuth] Database unavailable during user lookup/upsert for openId:", openId, "— returning authenticated fallback user; history/workspace need the database fixed. Error:", error?.message ?? error);
+      return fallbackUser;
     }
-    return user;
   }
 }
 

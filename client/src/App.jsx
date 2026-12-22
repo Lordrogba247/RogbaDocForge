@@ -16,7 +16,7 @@ function Navbar() {
     toggleTheme,
     switchable
   } = useTheme();
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, user, logout } = useAuth();
   return <nav className="fixed top-0 left-0 right-0 z-50 border-b border-border/50 bg-background/80 backdrop-blur-xl">
       <div className="container flex items-center justify-between h-16">
         <a href="/" className="flex items-center gap-2.5">
@@ -49,6 +49,14 @@ function Navbar() {
           {!loading && !isAuthenticated && <Button onClick={startLogin} size="sm" className="h-9 rounded-lg px-4 font-semibold shadow-sm">
               Sign in
             </Button>}
+          {!loading && isAuthenticated && <>
+              <span className="hidden sm:inline max-w-[160px] truncate text-sm font-medium text-foreground" title={user?.email ?? undefined}>
+                {user?.name || user?.email || "Signed in"}
+              </span>
+              <Button onClick={() => logout().catch(() => {})} variant="outline" size="sm" className="h-9 rounded-lg px-3 font-semibold">
+                Sign out
+              </Button>
+            </>}
           {switchable && toggleTheme && <button onClick={toggleTheme} className="w-9 h-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-all" aria-label="Toggle theme">
               {theme === "dark" ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="12" cy="12" r="5" />

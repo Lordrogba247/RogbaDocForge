@@ -2,7 +2,7 @@ import { startLogin } from "@/const";
 import { supabase } from "@/lib/supabaseClient";
 import { trpc } from "@/lib/trpc";
 import { TRPCClientError } from "@trpc/client";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 export function useAuth(options) {
   // Login is started via startLogin() in the effect below, which just
   // navigates to the /signin page (Supabase Auth handles the rest).
@@ -15,6 +15,42 @@ export function useAuth(options) {
     retry: false,
     refetchOnWindowFocus: false
   });
+  // Track the Supabase session directly as well. auth.me depends on the
+  // server database user row; if that database is down, auth.me can come
+  // back null even though the user just signed in successfully, which
+  // made the Sign in button flicker back after one second. A live
+  // Supabase session means signed in, regardless of auth.me.
+  const [sessionUser, setSessionUser] = useState(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    const toSessionUser = (user) => user ? {
+      id: null,
+      openId: user.id,
+      email: user.email ?? null,
+      name: user.user_metadata?.full_name || user.user_metadata?.name || (user.email ? user.email.split("@")[0] : "User"),
+      loginMethod: user.app_metadata?.provider || "email",
+      role: "user",
+      dbUnavailable: true,
+      sessionOnly: true
+    } : null;
+    supabase.auth.getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        setSessionUser(toSessionUser(data.session?.user ?? null));
+        setSessionChecked(true);
+      })
+      .catch(() => { if (mounted) setSessionChecked(true); });
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!mounted) return;
+      setSessionUser(toSessionUser(session?.user ?? null));
+      setSessionChecked(true);
+      if (event === "SIGNED_IN" || event === "SIGNED_OUT" || event === "USER_UPDATED") {
+        utils.auth.me.invalidate();
+      }
+    });
+    return () => { mounted = false; listener?.subscription?.unsubscribe(); };
+  }, [utils]);
   const logoutMutation = trpc.auth.logout.useMutation({
     onSuccess: () => {
       utils.auth.me.setData(undefined, null);
@@ -39,24 +75,28 @@ export function useAuth(options) {
       try {
         sessionStorage.removeItem("manus-cookie");
       } catch {}
+      setSessionUser(null);
       utils.auth.me.setData(undefined, null);
       await utils.auth.me.invalidate();
     }
   }, [logoutMutation, utils]);
   const state = useMemo(() => {
+    const user = meQuery.data ?? sessionUser ?? null;
     return {
-      user: meQuery.data ?? null,
-      loading: meQuery.isLoading || logoutMutation.isPending,
+      user,
+      // Stay in loading until the Supabase session check settles, so the
+      // navbar does not flash Sign in before knowing the session state.
+      loading: logoutMutation.isPending || !sessionChecked || (meQuery.isLoading && !sessionUser),
       error: meQuery.error ?? logoutMutation.error ?? null,
-      isAuthenticated: Boolean(meQuery.data)
+      isAuthenticated: Boolean(user)
     };
-  }, [meQuery.data, meQuery.error, meQuery.isLoading, logoutMutation.error, logoutMutation.isPending]);
+  }, [meQuery.data, meQuery.error, meQuery.isLoading, logoutMutation.error, logoutMutation.isPending, sessionUser, sessionChecked]);
   // Persist user info to localStorage (side effect, not during render).
   useEffect(() => {
     try {
-      localStorage.setItem("manus-runtime-user-info", JSON.stringify(meQuery.data));
+      localStorage.setItem("manus-runtime-user-info", JSON.stringify(state.user));
     } catch {}
-  }, [meQuery.data]);
+  }, [state.user]);
   // Log auth state changes for debugging.
   useEffect(() => {
     console.log("[Auth] State changed:", {

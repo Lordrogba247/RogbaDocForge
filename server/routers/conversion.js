@@ -86,7 +86,8 @@ function runPythonScript(scriptName, args) {
 // when a row was actually written. Never throws: a history failure must not
 // lose the file the user just generated, but it must be reported honestly
 // (savedToHistory) instead of silently pretending it was saved.
-async function persistToHistory({ userId, format, text, fileName, url, key, inline }) {
+async function persistToHistory({ userId, format, text, fileName, url, key, inline, dbUnavailable }) {
+  if (!userId && dbUnavailable) return { savedToHistory: false, historyNote: "You are signed in, but the database is currently unavailable, so this file could not be saved to history. Your download still works." };
   if (!userId) return { savedToHistory: false, historyNote: "Sign in to save documents to your history." };
   if (inline) return { savedToHistory: false, historyNote: "File storage is not configured on the server (SUPABASE_SERVICE_ROLE_KEY), so this file could not be saved to history." };
   try {
@@ -105,7 +106,7 @@ function safeFileName(title, ext) {
   const base = (title || "Document").replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80) || "Document";
   return `${base}.${ext}`;
 }
-async function saveGeneratedFile(userId, format, text, title, scriptName, outputExt, mimeType, smartOptions) {
+async function saveGeneratedFile(userId, format, text, title, scriptName, outputExt, mimeType, smartOptions, dbUnavailable = false) {
   const inputId = crypto.randomUUID();
   const inputPath = path.join(TEMP_DIR, `${inputId}.txt`);
   fs.writeFileSync(inputPath, text, "utf-8");
@@ -127,7 +128,7 @@ async function saveGeneratedFile(userId, format, text, title, scriptName, output
     // storage since there's no userId to namespace them by.
     const storageKey = `conversions/${userId ?? "guest"}/${outputId}_${outputFileName}`;
     const { url, inline } = await storagePut(storageKey, fileBuffer, mimeType);
-    const history = await persistToHistory({ userId, format, text, fileName: outputFileName, url, key: storageKey, inline });
+    const history = await persistToHistory({ userId, format, text, fileName: outputFileName, url, key: storageKey, inline, dbUnavailable });
     try {
       fs.unlinkSync(inputPath);
       fs.unlinkSync(outputPath);
@@ -207,7 +208,7 @@ export const conversionRouter = router({
       const outputId = crypto.randomUUID();
       const storageKey = `conversions/${userId ?? "guest"}/${outputId}_${outputFileName}`;
       const { url, inline } = await storagePut(storageKey, Buffer.from(content, "utf-8"), mime);
-      const history = await persistToHistory({ userId, format, text, fileName: outputFileName, url, key: storageKey, inline });
+      const history = await persistToHistory({ userId, format, text, fileName: outputFileName, url, key: storageKey, inline, dbUnavailable: Boolean(ctx.user?.dbUnavailable) });
       return { url, fileName: outputFileName, ...history };
     }
     const config = {
@@ -233,7 +234,7 @@ export const conversionRouter = router({
       }
     };
     const cfg = config[format];
-    const result = await saveGeneratedFile(userId, format, text, title, cfg.script, cfg.ext, cfg.mime, options || {});
+    const result = await saveGeneratedFile(userId, format, text, title, cfg.script, cfg.ext, cfg.mime, options || {}, Boolean(ctx.user?.dbUnavailable));
     return {
       url: result.url,
       fileName: result.fileName,
@@ -349,11 +350,11 @@ export const conversionRouter = router({
           const fn = safeFileName(d.title, ext);
           const key = `conversions/${userId ?? "guest"}/${crypto.randomUUID()}_${fn}`;
           const { url, inline } = await storagePut(key, Buffer.from(content, "utf-8"), mime);
-          const history = await persistToHistory({ userId, format, text: d.text, fileName: fn, url, key, inline });
+          const history = await persistToHistory({ userId, format, text: d.text, fileName: fn, url, key, inline, dbUnavailable: Boolean(ctx.user?.dbUnavailable) });
           results.push({ title: d.title, ok: true, url, fileName: fn, ...history });
         } else {
           const cfg = cfgMap[format];
-          const r = await saveGeneratedFile(userId, format, d.text, d.title, cfg.script, cfg.ext, cfg.mime, options || {});
+          const r = await saveGeneratedFile(userId, format, d.text, d.title, cfg.script, cfg.ext, cfg.mime, options || {}, Boolean(ctx.user?.dbUnavailable));
           results.push({ title: d.title, ok: true, url: r.url, fileName: r.fileName, savedToHistory: r.savedToHistory, historyNote: r.historyNote });
         }
       } catch (e) {

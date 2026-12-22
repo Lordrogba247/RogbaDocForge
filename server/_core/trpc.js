@@ -17,6 +17,15 @@ const requireUser = t.middleware(async opts => {
       message: UNAUTHED_ERR_MSG
     });
   }
+  if (ctx.user.dbUnavailable || ctx.user.id == null) {
+    // Signed in via Supabase, but the local database user row could not be
+    // loaded/created, so there is no numeric user.id to scope rows by.
+    // Fail clearly instead of querying with a null userId.
+    throw new TRPCError({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "You are signed in, but the database is currently unavailable, so history and workspace features cannot load. Please try again later."
+    });
+  }
   return next({
     ctx: {
       ...ctx,
