@@ -479,48 +479,65 @@ def build_deck(text, title, options=None):
 # no downloads). Each icon is rendered once per deck at 512px with
 # supersampling, then placed inside a coloured circle shape on the slide,
 # mirroring the icon-badge style of polished decks.
+# Order matters: strong topic icons first, structural icons next, and
+# generic/alarm icons last. Previously 'effect' mapped to warning and
+# warning outranked sleep/brain, so a thesis titled "Behavioral Effects
+# of Sleep Disorders" got a caution triangle on its title slide.
 ICON_RULES = [
+    ('sleep', ('sleep', 'insomnia', 'dream', 'circadian', 'fatigue', 'apnea', 'narcolepsy')),
+    ('brain', ('brain', 'cognitive', 'cognition', 'memory', 'mental', 'psycholog*', 'behaviour', 'behavior', 'behavioural', 'behavioral', 'mind', 'anxiety', 'depression')),
+    ('heart', ('health', 'disease', 'patient', 'medical', 'clinical', 'symptom', 'treatment', 'therapy', 'disorder')),
+    ('shield', ('security', 'protect*', 'safety', 'privacy', 'threat', 'attack', 'phish*', 'cyber*')),
+    ('code', ('software', 'code', 'coding', 'programming', 'computer', 'technology', 'algorithm', 'developer')),
+    ('money', ('money', 'cost', 'budget', 'price', 'finance', 'financial', 'income', 'expense', 'payment', 'naira', 'revenue')),
+    ('graduation', ('education', 'school', 'university', 'academic', 'learning', 'degree', 'thesis')),
+    ('people', ('team', 'participant', 'population', 'student', 'people', 'community', 'respondent', 'sample', 'user', 'social')),
+    ('globe', ('internet', 'online', 'web', 'global', 'worldwide', 'network', 'digital')),
+    ('database', ('database', 'server', 'storage', 'records')),
     ('target', ('objective', 'aim', 'goal', 'purpose', 'target', 'mission')),
-    ('gear', ('method', 'procedure', 'design', 'instrument', 'technique', 'process', 'system', 'setting')),
-    ('chart', ('result', 'finding', 'data', 'statistic', 'analysis', 'percent', 'rate', 'survey', 'chart', 'figure')),
-    ('check', ('conclusion', 'recommend', 'summary', 'outcome', 'solution', 'success', 'complete')),
-    ('book', ('reference', 'bibliography', 'literature', 'review', 'theory', 'chapter', 'study', 'research')),
-    ('shield', ('security', 'protect', 'safety', 'privacy', 'risk', 'threat', 'attack', 'phish')),
-    ('database', ('database', 'server', 'storage', 'record', 'information system')),
-    ('people', ('team', 'participant', 'population', 'student', 'people', 'community', 'respondent', 'sample', 'user')),
-    ('clock', ('time', 'schedule', 'duration', 'period', 'deadline', 'hour')),
-    ('money', ('money', 'cost', 'budget', 'price', 'finance', 'income', 'expense', 'payment', 'naira')),
-    ('heart', ('health', 'disease', 'patient', 'medical', 'clinical', 'symptom', 'treatment', 'therapy')),
-    ('graduation', ('education', 'school', 'university', 'academic', 'learning', 'degree', 'thesis', 'project')),
-    ('bulb', ('idea', 'innovation', 'creative', 'insight', 'discover', 'invention')),
-    ('warning', ('problem', 'challenge', 'limitation', 'danger', 'warning', 'issue', 'effect', 'impact', 'harm')),
-    ('search', ('search', 'investigat', 'examin', 'assess', 'evaluat', 'observ')),
+    ('gear', ('methodology', 'method', 'procedure', 'instrument', 'technique', 'process')),
+    ('chart', ('result', 'finding', 'data', 'statistic*', 'analysis', 'prevalence', 'rate', 'survey', 'chart', 'figure')),
+    ('check', ('conclusion', 'recommend*', 'summary', 'outcome', 'solution', 'success')),
+    ('book', ('reference', 'bibliography', 'literature', 'theory')),
+    ('clock', ('schedule', 'duration', 'deadline', 'timeline')),
+    ('bulb', ('idea', 'innovation', 'creative', 'insight', 'discover*', 'invention')),
+    ('search', ('search', 'investigat*', 'examin*', 'assess*', 'evaluat*', 'observ*')),
     ('mail', ('email', 'mail', 'message', 'communication', 'contact')),
-    ('globe', ('internet', 'online', 'web', 'global', 'world', 'network', 'digital')),
-    ('code', ('software', 'code', 'programming', 'computer', 'technology', 'application', 'algorithm', 'developer')),
-    ('list', ('outline', 'agenda', 'content', 'overview', 'introduction', 'background', 'scope')),
-    ('question', ('question', 'discussion', 'thank', 'query')),
-    ('flag', ('start', 'begin', 'launch', 'first')),
-    ('scale', ('law', 'legal', 'policy', 'rule', 'ethic', 'regulation')),
+    ('list', ('outline', 'agenda', 'overview', 'introduction', 'background', 'scope')),
+    ('scale', ('law', 'legal', 'policy', 'ethic*', 'regulation')),
     ('home', ('home', 'house', 'family', 'environment')),
-    ('sleep', ('sleep', 'insomnia', 'dream', 'circadian', 'fatigue', 'night')),
-    ('brain', ('brain', 'cognitive', 'memory', 'mental', 'psycholog', 'behaviour', 'behavior', 'mind')),
-    ('doc', ('document', 'report', 'file', 'paper', 'write', 'writing')),
+    ('flag', ('launch', 'kickoff')),
+    ('doc', ('document', 'report', 'file', 'paper', 'writing')),
+    ('question', ('question', 'query', 'faq')),
+    # Alarm icon only for genuinely alarming content, never generic
+    # words like effect/impact/issue/problem.
+    ('warning', ('warning', 'caution', 'danger', 'hazard', 'limitation')),
 ]
 
-def pick_icon(title='', bullets=None, kind='content'):
+def _icon_match(word, hay):
+    # Word-boundary matching so substrings cannot false-trigger:
+    # "systematic" must not match gear, "daytime" must not match clock,
+    # "meta-analysis" is data (chart), not a gear. A trailing * means
+    # an explicit stem (psycholog* -> psychology/psychological).
+    if word.endswith('*'):
+        return re.search(r'\b' + re.escape(word[:-1]) + r'\w*', hay) is not None
+    return re.search(r'\b' + re.escape(word) + r'(?:s|es|ed|ing)?\b', hay) is not None
+
+def pick_icon(title='', bullets=None, kind='content', fallback_title=''):
     if kind == 'agenda' and not bullets:
         return 'list'
     if kind == 'closing':
-        return 'question'
+        return 'check'
     hay = (title or '').lower()
     for name, words in ICON_RULES:
-        if any(w in hay for w in words):
+        if any(_icon_match(w, hay) for w in words):
             return name
     hay = hay + ' ' + ' '.join(bullets or []).lower()
     for name, words in ICON_RULES:
-        if any(w in hay for w in words):
+        if any(_icon_match(w, hay) for w in words):
             return name
+    if fallback_title:
+        return pick_icon(fallback_title)
     return 'star'
 
 _ICON_CACHE = {}
@@ -585,10 +602,12 @@ def draw_icon_png(name):
         d.arc([105, 300, 407, 445], 0, 180, fill=W, width=lw)
         d.arc([105, 190, 407, 320], 0, 180, fill=W, width=26)
     elif name == 'people':
-        circle(185, 190, 72, fill=True)
-        d.pieslice([70, 285, 300, 500], 180, 360, fill=W)
-        circle(345, 205, 58, fill=True)
-        d.pieslice([275, 300, 455, 480], 180, 360, fill=W)
+        circle(190, 185, 70, fill=True)
+        d.pieslice([75, 275, 305, 505], 180, 360, fill=W)
+        d.rectangle([75, 390, 305, 425], fill=W)
+        circle(350, 200, 56, fill=True)
+        d.pieslice([282, 292, 458, 468], 180, 360, fill=W)
+        d.rectangle([282, 380, 458, 412], fill=W)
     elif name == 'clock':
         circle(256, 256, 175)
         line([(256, 256), (256, 150)]); line([(256, 256), (345, 300)])
@@ -603,7 +622,13 @@ def draw_icon_png(name):
             d.arc([180, 155, 325, 260], 300, 210, fill=W, width=40)
             d.arc([187, 250, 332, 360], 120, 30, fill=W, width=40)
     elif name == 'heart':
-        d.polygon([(256, 435), (95, 270), (95, 165), (175, 105), (256, 175), (337, 105), (417, 165), (417, 270)], fill=W)
+        pts = []
+        for i in range(73):
+            t = math.pi * 2 * i / 72
+            x = 16 * math.sin(t) ** 3
+            y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
+            pts.append((256 + x * 11.5, 262 - y * 11.5))
+        d.polygon(pts, fill=W)
     elif name == 'graduation':
         d.polygon([(256, 140), (460, 235), (256, 330), (52, 235)], fill=W)
         d.pieslice([140, 270, 372, 450], 0, 180, fill=W)
@@ -611,10 +636,10 @@ def draw_icon_png(name):
     elif name == 'bulb':
         circle(256, 215, 130)
         line([(205, 345), (307, 345)], 40); line([(215, 400), (297, 400)], 40)
-        for a in (200, 245, 290, 335, 20):
-            x1 = 256 + 168 * math.cos(math.radians(a)); y1 = 215 + 168 * math.sin(math.radians(a))
-            x2 = 256 + 205 * math.cos(math.radians(a)); y2 = 215 + 205 * math.sin(math.radians(a))
-            if y2 > 60:
+        for a in (205, 250, 290, 335, 20):
+            x1 = 256 + 158 * math.cos(math.radians(a)); y1 = 215 + 158 * math.sin(math.radians(a))
+            x2 = 256 + 190 * math.cos(math.radians(a)); y2 = 215 + 190 * math.sin(math.radians(a))
+            if y2 > 55 and 45 < x2 < 467:
                 line([(x1, y1), (x2, y2)], 30)
     elif name == 'warning':
         d.polygon([(256, 80), (455, 425), (57, 425)], outline=W, width=lw)
@@ -638,9 +663,14 @@ def draw_icon_png(name):
             circle(110, y, 26, fill=True)
             line([(175, y), (425, y)], 42)
     elif name == 'question':
-        d.arc([150, 85, 365, 300], 180, 360, fill=W, width=52)
-        d.arc([205, 180, 365, 345], 270, 90, fill=W, width=52)
-        line([(285, 320), (285, 360)], 52); circle(285, 425, 27, fill=True)
+        # One continuous stroke: top arc curving into the stem, centred.
+        pts = []
+        for i in range(41):
+            a = math.radians(180 - i * 270 / 40)  # 180 -> -90
+            pts.append((256 + 105 * math.cos(a), 185 - 105 * math.sin(a)))
+        pts += [(256, 300), (256, 345)]
+        line(pts, 54)
+        circle(256, 430, 28, fill=True)
     elif name == 'flag':
         line([(125, 70), (125, 450)], 40)
         d.polygon([(125, 85), (400, 85), (335, 165), (400, 245), (125, 245)], fill=W)
@@ -651,15 +681,22 @@ def draw_icon_png(name):
             d.pieslice([cx - 78, 215, cx + 78, 340], 0, 180, fill=W)
         line([(165, 435), (347, 435)], 42); circle(256, 85, 28, fill=True)
     elif name == 'home':
-        d.polygon([(256, 75), (455, 255), (385, 255), (385, 440), (127, 440), (127, 255), (57, 255)], fill=W)
+        line([(80, 260), (256, 95), (432, 260)], 44)
+        line([(140, 225), (140, 435), (372, 435), (372, 225)], 40)
+        rrect([218, 320, 294, 435], rad=10)
     elif name == 'doc':
         d.polygon([(135, 60), (320, 60), (405, 145), (405, 452), (135, 452)], outline=W, width=lw)
-        line([(320, 60), (320, 145), (405, 145)], 28)
+        d.polygon([(320, 60), (320, 145), (405, 145)], fill=W)
         for y in (235, 310, 385):
             line([(185, y), (355, y)], 30)
     elif name == 'sleep':
-        d.pieslice([85, 60, 430, 455], 105, 300, fill=W)
-        d.pieslice([190, 35, 500, 400], 105, 300, fill=(0, 0, 0, 0))
+        # Crescent via mask subtraction so it stays thick and centred.
+        from PIL import Image as _Img, ImageDraw as _Draw
+        mask = _Img.new('L', (S, S), 0); md = _Draw.Draw(mask)
+        md.ellipse([70, 55, 420, 460], fill=255)
+        md.ellipse([185, 20, 505, 395], fill=0)
+        img.paste(_Img.new('RGBA', (S, S), W), (0, 0), mask)
+        d = ImageDraw.Draw(img)
         for cx, cy, r in ((385, 120, 20), (435, 200, 15), (350, 205, 13)):
             pts = []
             for i in range(8):
@@ -668,11 +705,16 @@ def draw_icon_png(name):
                 pts.append((cx + rad * math.cos(ang), cy + rad * math.sin(ang)))
             d.polygon(pts, fill=W)
     elif name == 'brain':
-        # Head silhouette with brain swirl
-        d.arc([95, 70, 400, 430], 40, 320, fill=W, width=40)
-        line([(330, 395), (330, 455)], 40); line([(200, 440), (330, 440)], 40)
-        circle(230, 215, 78, width=30)
-        d.arc([175, 160, 330, 300], 200, 80, fill=W, width=28)
+        # Two-lobed brain: bumpy outline sampled parametrically.
+        pts = []
+        for i in range(97):
+            t = math.pi * 2 * i / 96
+            r = 148 + 13 * math.sin(7 * t) + 6 * math.sin(13 * t)
+            pts.append((256 + r * 1.12 * math.cos(t), 256 + r * 0.94 * math.sin(t)))
+        d.line(pts + [pts[0]], fill=W, width=36, joint='curve')
+        line([(256, 125), (256, 390)], 30)
+        d.arc([150, 170, 250, 275], 300, 140, fill=W, width=26)
+        d.arc([262, 240, 365, 345], 120, 320, fill=W, width=26)
     else:  # star
         pts = []
         for i in range(10):
@@ -841,7 +883,7 @@ def render(slides, output_path):
                 shape(slide, MSO_SHAPE.RECTANGLE, x, y, cw, ch, tint)
                 shape(slide, MSO_SHAPE.RECTANGLE, x, y, Inches(0.07), ch, accent)
                 icon_badge(slide, x + Inches(0.28), y + Inches(0.28),
-                           Inches(0.62), pick_icon('', [b], kind), accent)
+                           Inches(0.62), pick_icon('', [b], kind, fallback_title=s['title']), accent)
                 bullet_text(slide, x + Inches(0.3), y + Inches(1.12),
                             cw - Inches(0.6), ch - Inches(1.3), b, 16.5)
 
@@ -864,7 +906,7 @@ def render(slides, output_path):
                 shape(slide, MSO_SHAPE.RECTANGLE, Inches(0.55), y,
                       Inches(0.07), Inches(row_h), accent)
                 icon_badge(slide, Inches(0.88), y + Inches(row_h / 2 - 0.31),
-                           Inches(0.62), pick_icon('', [b], kind), accent)
+                           Inches(0.62), pick_icon('', [b], kind, fallback_title=s['title']), accent)
                 bullet_text(slide, Inches(1.78), y + Inches(0.08),
                             sw - Inches(2.65), Inches(row_h - 0.16), b, size)
 
