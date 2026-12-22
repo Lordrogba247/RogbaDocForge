@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
 import { startLogin } from "./const";
-import { supabase } from "./lib/supabaseClient";
+import { getAccessToken } from "./lib/supabaseClient";
 import "./index.css";
 const queryClient = new QueryClient();
 const redirectToLoginIfUnauthorized = error => {
@@ -38,8 +38,9 @@ const trpcClient = trpc.createClient({
     async headers() {
       // Forward the current Supabase session's access token so the server
       // can verify who's calling. Anonymous requests simply send none.
-      const { data } = await supabase.auth.getSession();
-      const token = data.session?.access_token;
+      // Uses the cached token (see supabaseClient) instead of calling
+      // getSession() on every request, which raced token refresh.
+      const token = await getAccessToken();
       return token ? {
         Authorization: `Bearer ${token}`
       } : {};

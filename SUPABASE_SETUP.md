@@ -66,3 +66,28 @@ If history still says the database is unavailable, check the server
 terminal: it now logs whether `DATABASE_URL` is missing, not a
 Postgres string, or the connection failed (paused project, wrong
 password, or un-encoded special characters are the usual causes).
+
+## 6. Google sign-in
+
+Google sign-in needs two dashboard settings, or it returns to the app
+still signed out:
+
+1. **Enable the provider:** Dashboard > **Authentication > Sign In /
+   Providers > Google** > turn it on, paste the Google **Client ID**
+   and **Client Secret** (from Google Cloud Console > APIs & Services
+   > Credentials > OAuth 2.0 Client ID, type Web application), save.
+   In Google Cloud, the authorized redirect URI must be
+   `https://<project-ref>.supabase.co/auth/v1/callback`.
+2. **Allow the app's addresses:** Dashboard > **Authentication > URL
+   Configuration**:
+   - **Site URL:** your live site, e.g. `https://your-app.onrender.com`
+     (for local-only testing, `http://localhost:3000`).
+   - **Redirect URLs:** add every address the app runs on, with `/**`:
+     - `http://localhost:3000/**`
+     - `http://127.0.0.1:3000/**` (localhost and 127.0.0.1 are
+       different origins; add both)
+     - `https://your-app.onrender.com/**` (your live domain)
+
+The app sends Google sign-in back to `<origin>/signin`, so the `/**`
+patterns above cover it. If either setting is missing, the sign-in
+page now shows exactly which one to fix instead of failing silently.

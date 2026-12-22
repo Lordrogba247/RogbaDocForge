@@ -26,5 +26,48 @@ if (!isSupabaseConfigured) {
 // the problem instead of dying silently.
 export const supabase = createClient(
   isSupabaseConfigured ? supabaseUrl : "https://placeholder.supabase.co",
-  isSupabaseConfigured ? supabaseAnonKey : "placeholder-anon-key"
+  isSupabaseConfigured ? supabaseAnonKey : "placeholder-anon-key",
+  {
+    auth: {
+      // Spell these out instead of relying on defaults: the session
+      // must persist across reloads, refresh itself, and be picked up
+      // from the URL when Google sign-in redirects back with tokens
+      // (or an error) in the hash. If detectSessionInUrl were off,
+      // Google sign-in would return to the app still signed out.
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true
+    }
+  }
 );
+
+// Cached access token for API request headers. Every tRPC request used
+// to call supabase.auth.getSession(), and with several useAuth
+// instances plus batch requests those concurrent calls could race
+// token refresh (refresh-token rotation) right after OAuth sign-in,
+// occasionally dropping the session. One listener keeps this cache
+// current; headers read it synchronously.
+let cachedAccessToken = null;
+let tokenCacheReady = null;
+if (isSupabaseConfigured) {
+  tokenCacheReady = supabase.auth.getSession()
+    .then(({ data }) => { cachedAccessToken = data.session?.access_token ?? null; })
+    .catch(() => {});
+  supabase.auth.onAuthStateChange((_event, session) => {
+    cachedAccessToken = session?.access_token ?? null;
+  });
+}
+
+export async function getAccessToken() {
+  if (!isSupabaseConfigured) return null;
+  if (cachedAccessToken) return cachedAccessToken;
+  // First requests after page load / OAuth return may arrive before
+  // the cache fills; wait for the initial session load once.
+  if (tokenCacheReady) {
+    try { await tokenCacheReady; } catch {}
+    if (cachedAccessToken) return cachedAccessToken;
+  }
+  const { data } = await supabase.auth.getSession();
+  cachedAccessToken = data.session?.access_token ?? null;
+  return cachedAccessToken;
+}

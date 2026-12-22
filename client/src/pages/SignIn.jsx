@@ -1,5 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase, isSupabaseConfigured } from "@/lib/supabaseClient";
+import {
+  friendlyAuthError,
+  oauthRedirectUrl,
+  parseAuthCallbackError
+} from "@shared/authErrors.js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -12,6 +17,35 @@ export default function SignIn() {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [callbackError, setCallbackError] = useState("");
+  const googleStartedRef = useRef(false);
+
+  // Handle returning from Google (or an email confirmation link):
+  // failures arrive in the URL hash/query and used to be ignored, so
+  // the user landed here still signed out with no explanation. Show
+  // what went wrong and how to fix it. A success arrives with a
+  // session already detected from the URL: forward straight home.
+  useEffect(() => {
+    const authError = parseAuthCallbackError(window.location.href);
+    if (authError) {
+      const message = friendlyAuthError(authError, window.location.origin);
+      setCallbackError(message);
+      toast.error(message);
+      // Clean the error out of the address bar so a refresh or a
+      // shared link does not replay it.
+      window.history.replaceState(null, "", window.location.pathname);
+      return;
+    }
+    if (!isSupabaseConfigured) return;
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted && data.session) {
+        toast.success("Signed in!");
+        window.location.href = "/";
+      }
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
   const handleEmailAuth = async e => {
     e.preventDefault();
@@ -22,20 +56,11 @@ export default function SignIn() {
     setLoading(true);
     try {
       if (mode === "signIn") {
-        console.log("[Auth] Attempting sign in with:", email);
         const { data, error } = await supabase.auth.signInWithPassword({
           email,
           password
         });
-        if (error) {
-          console.error("[Auth] signInWithPassword error:", error);
-          throw error;
-        }
-        console.log("[Auth] signInWithPassword result:", {
-          hasSession: Boolean(data?.session),
-          sessionAccessToken: data?.session?.access_token ? "present" : "missing",
-          user: data?.user?.email
-        });
+        if (error) throw error;
         // Verify a session was actually created. Supabase may return
         // error: null but session: null when email confirmation is required.
         if (!data?.session) {
@@ -46,10 +71,6 @@ export default function SignIn() {
         }
         // Double-check the session is persisted in storage before redirecting.
         const { data: sessionData } = await supabase.auth.getSession();
-        console.log("[Auth] getSession after sign in:", {
-          hasSession: Boolean(sessionData?.session),
-          accessToken: sessionData?.session?.access_token ? "present" : "missing"
-        });
         if (!sessionData?.session) {
           toast.error("Session could not be persisted. Please try again.");
           return;
@@ -72,26 +93,45 @@ export default function SignIn() {
         }
       }
     } catch (err) {
-      toast.error(err.message || "Something went wrong. Please try again.");
+      toast.error(friendlyAuthError(err, window.location.origin));
     } finally {
       setLoading(false);
     }
   };
 
   const handleGoogleAuth = async () => {
+    // Guard against double-clicks starting two OAuth round-trips.
+    if (googleStartedRef.current) return;
+    googleStartedRef.current = true;
     setGoogleLoading(true);
+    setCallbackError("");
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: window.location.origin
+          // Return to /signin (not the bare origin) so this page can
+          // detect the new session and forward home, or read the
+          // error Supabase puts in the URL and explain it. This exact
+          // address must be allowlisted in Supabase under
+          // Authentication > URL Configuration > Redirect URLs, e.g.
+          // http://localhost:3000/** for local development.
+          redirectTo: oauthRedirectUrl(window.location.origin),
+          queryParams: {
+            // Always show Google's account chooser, so signing out
+            // and back in with a different account actually works
+            // instead of silently reusing the previous one.
+            prompt: "select_account"
+          }
         }
       });
       if (error) throw error;
       // Browser will redirect to Google, then back here — no further code runs.
     } catch (err) {
-      toast.error(err.message || "Google sign-in failed. Please try again.");
+      const message = friendlyAuthError(err, window.location.origin);
+      setCallbackError(message);
+      toast.error(message);
       setGoogleLoading(false);
+      googleStartedRef.current = false;
     }
   };
 
@@ -109,6 +149,12 @@ export default function SignIn() {
           </p>
         </div>
 
+        {callbackError && (
+          <div role="alert" className="mb-5 flex gap-3 rounded-2xl border border-red-300 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+            <p>{callbackError}</p>
+          </div>
+        )}
         {!isSupabaseConfigured && (
           <div role="alert" className="mb-5 flex gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />

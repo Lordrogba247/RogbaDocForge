@@ -37,6 +37,10 @@ class SDKServer {
     try {
       const { data, error } = await this.supabase.auth.getUser(accessToken);
       if (error || !data?.user) {
+        // Log the reason: a silent null here looks exactly like the
+        // "signed in, then Sign in button reappears" flicker, and the
+        // message distinguishes expired token from wrong project keys.
+        console.warn("[ServerAuth] Token verification failed:", error?.message ?? "no user returned");
         return null;
       }
       console.log("[ServerAuth] Token verification succeeded — user id:", data.user.id, "| email:", data.user.email);
