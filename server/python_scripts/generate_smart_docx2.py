@@ -135,10 +135,51 @@ try:
                 ind = "    " * (d['level'] - 1)
                 add_fmt(tp, ind + (d.get('text') or d['line']).strip())
         doc.add_paragraph()
-    for d in detected:
+    def is_table_row(t):
+        return t.count('|') >= 2 and not re.match(r'^[\|\s\-:]+$', t)
+    def add_table(rows):
+        cols = max(len(r) for r in rows)
+        tbl = doc.add_table(rows=len(rows), cols=cols)
+        try:
+            tbl.style = 'Table Grid'
+        except Exception:
+            pass
+        for ri, row in enumerate(rows):
+            for ci in range(cols):
+                cell = tbl.cell(ri, ci)
+                cell.text = ''
+                cp = cell.paragraphs[0]
+                add_fmt(cp, row[ci] if ci < len(row) else '')
+                if ri == 0:
+                    for rr in cp.runs:
+                        rr.bold = True
+                    shd = OxmlElement('w:shd')
+                    shd.set(qn('w:fill'), theme['accent'])
+                    shd.set(qn('w:val'), 'clear')
+                    cell._tc.get_or_add_tcPr().append(shd)
+                    for rr in cp.runs:
+                        rr.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+        doc.add_paragraph()
+    di = 0
+    while di < len(detected):
+        d = detected[di]; di += 1
         line = (d.get('text') or d.get('line') or '').strip()
         if not line:
             continue
+        if d['level'] == 0 and is_table_row(line):
+            rows = [[c.strip() for c in line.strip('|').split('|')]]
+            while di < len(detected):
+                nxt = (detected[di].get('text') or detected[di].get('line') or '').strip()
+                if detected[di]['level'] == 0 and (is_table_row(nxt) or re.match(r'^[\|\s\-:]+$', nxt or 'x')):
+                    if is_table_row(nxt):
+                        rows.append([c.strip() for c in nxt.strip('|').split('|')])
+                    di += 1
+                else:
+                    break
+            if len(rows) >= 2:
+                add_table(rows)
+                continue
+            line = ' | '.join(rows[0])
         lvl = d['level']
         if lvl == 1:
             hh = doc.add_heading(line, level=1)

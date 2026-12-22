@@ -61,7 +61,7 @@ export default function UploadZone({ onTextLoaded }) {
         {busy && <Loader2 className="w-4 h-4 animate-spin ml-auto" />}
         <input ref={inputRef} type="file" accept={ACCEPT} className="hidden" onChange={(e) => handleFiles(e.target.files)} />
       </div>
-      <p className="text-[11px] text-muted-foreground mt-1">Text is extracted into the editor — paste still works too. PDFs/images with only scans may need OCR.</p>
+      <p className="text-[11px] text-muted-foreground mt-1">Text is extracted into the editor — paste still works too.</p>
     </div>
   );
 }

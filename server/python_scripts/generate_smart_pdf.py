@@ -64,9 +64,29 @@ try:
                 t = inline((d.get('text') or d['line']).strip())
                 parts.append(f"<li class='toc-{d['level']}'>{t}</li>")
         parts.append('</ul>')
-    for d in detected:
+    def is_table_row(t):
+        return t.count('|') >= 2 and not re.match(r'^[\|\s\-:]+$', t)
+    di = 0
+    while di < len(detected):
+        d = detected[di]; di += 1
         line = (d.get('text') or d.get('line') or '').strip()
         if not line: continue
+        if d['level'] == 0 and is_table_row(line):
+            rows = [[c.strip() for c in line.strip('|').split('|')]]
+            while di < len(detected):
+                nxt = (detected[di].get('text') or detected[di].get('line') or '').strip()
+                if detected[di]['level'] == 0 and (is_table_row(nxt) or re.match(r'^[\|\s\-:]+$', nxt or 'x')):
+                    if is_table_row(nxt):
+                        rows.append([c.strip() for c in nxt.strip('|').split('|')])
+                    di += 1
+                else:
+                    break
+            if len(rows) >= 2:
+                head = ''.join(f'<th>{inline(c)}</th>' for c in rows[0])
+                body_rows = ''.join('<tr>' + ''.join(f'<td>{inline(c)}</td>' for c in r) + '</tr>' for r in rows[1:])
+                parts.append(f'<table class="tbl"><thead><tr>{head}</tr></thead><tbody>{body_rows}</tbody></table>')
+                continue
+            line = ' | '.join(rows[0])
         lvl = d['level']
         if lvl == 1: parts.append(f'<h2>{inline(line)}</h2>'); continue
         if lvl == 2: parts.append(f'<h3>{inline(line)}</h3>'); continue
@@ -75,10 +95,6 @@ try:
             parts.append(f"<p class='bullet'>&#8226; {inline(re.sub(r'^[\-\*\u2022]\s+', '', line))}</p>"); continue
         if re.match(r'^\d+[\.\)]\s+', line):
             parts.append(f"<p class='numbered'>{inline(re.sub(r'^\d+[\.\)]\s+', '', line))}</p>"); continue
-        if '|' in line and len(line.split('|')) >= 3:
-            cells = [inline(c.strip()) for c in line.split('|')]
-            tds = ''.join(f'<td>{c}</td>' for c in cells)
-            parts.append(f'<table class="tbl"><tr>{tds}</tr></table>'); continue
         parts.append(f'<p>{inline(line)}</p>')
 
     fig_n = 0
@@ -115,7 +131,7 @@ h4 {{ color: {heading}; font-size: 11pt; }}
 .cover-title {{ font-size: 30pt; color: {heading}; border: none; }}
 .cover-name {{ font-size: 15pt; }} .cover-date {{ color: #666; }}
 .toc {{ list-style: none; padding: 0; }} .toc-2 {{ padding-left: 16px; }} .toc-3 {{ padding-left: 32px; color: #444; }}
-.tbl {{ border-collapse: collapse; width: 100%; margin: 8px 0; }} .tbl td {{ border: 1px solid #999; padding: 5px 8px; }}
+.tbl {{ border-collapse: collapse; width: 100%; margin: 8px 0; }} .tbl td, .tbl th {{ border: 1px solid #999; padding: 5px 8px; text-align: left; }} .tbl th {{ background: {accent}; color: #fff; }} .tbl tr {{ page-break-inside: avoid; }}
 .runhead {{ position: running(runhead); text-align: center; font-size: 8pt; color: #666; }}
 .runfoot {{ position: running(runfoot); text-align: center; font-size: 8pt; color: #666; }}
 .cap {{ font-style: italic; font-size: 9pt; color: #555; text-align: center; }}

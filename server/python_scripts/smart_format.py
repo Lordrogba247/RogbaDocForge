@@ -11,8 +11,15 @@ def is_all_caps_heading(line):
     return len(line.split()) <= 12
 
 def numbered_level(line):
-    m = re.match(r'^(\d+(?:\.\d+){0,3})[\.\)\:\-]\s+\S', line)
+    # Matches "1. INTRODUCTION", "1.1 Background", "2.7.1 Insomnia".
+    # Mirrors shared/smartFormat.js: punctuation after the number is
+    # optional (uploaded theses use "1.1\tBackground"), but a numbered
+    # list sentence is not a heading.
+    m = re.match(r'^(\d+(?:\.\d+){0,3})[\.\)\:\-]?\s+(\S.*)$', line)
     if not m:
+        return 0
+    rest = m.group(2).strip()
+    if len(rest.split()) > 10 or rest.endswith('.'):
         return 0
     return len(m.group(1).split('.'))
 
@@ -23,6 +30,10 @@ def detect_headings(lines):
         if not line:
             out.append({'line': raw, 'level': 0, 'reason': 'blank', 'text': ''})
             continue
+        if '|' in line:
+            out.append({'line': raw, 'level': 0, 'reason': 'table', 'text': line}); continue
+        if re.match(r'^[-*\u2022]\s+\S', line):
+            out.append({'line': raw, 'level': 0, 'reason': 'list', 'text': line}); continue
         if re.match(r'^#{1,3}\s+\S', line):
             lvl = 3 if line.startswith('### ') else (2 if line.startswith('## ') else 1)
             out.append({'line': line, 'level': lvl, 'reason': 'markdown',

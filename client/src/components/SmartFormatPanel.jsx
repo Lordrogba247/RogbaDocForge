@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { DOCUMENT_TEMPLATES, ACADEMIC_PRESETS, THEME_PRESETS } from "@shared/smartFormat.js";
 import { smartFormatPreview, getTemplateStarter } from "@shared/smartFormat.js";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem } from "@/components/ui/select";
 import { SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -88,15 +87,6 @@ export default function SmartFormatPanel({ text, setText, options, setOptions, o
         <div className="flex items-center justify-between text-xs pt-6"><span>Detect headings</span><Switch checked={opts.autoHeadings !== false} onCheckedChange={(v) => set("autoHeadings", v)} /></div>
         <div className="flex items-center justify-between text-xs pt-6"><span>Contents page</span><Switch checked={!!opts.toc} onCheckedChange={(v) => set("toc", v)} /></div>
         <div className="flex items-center justify-between text-xs pt-6"><span>Cover page</span><Switch checked={!!opts.cover} onCheckedChange={(v) => set("cover", v)} /></div>
-      </div>
-      <div className="grid sm:grid-cols-4 gap-2">
-        <Input placeholder="Name on cover" value={opts.coverName || ""} onChange={(e) => set("coverName", e.target.value)} />
-        <Input placeholder="Date on cover" value={opts.coverDate || ""} onChange={(e) => set("coverDate", e.target.value)} />
-        <Input placeholder="Top of every page (e.g. your name)" value={opts.header || ""} onChange={(e) => set("header", e.target.value)} />
-        <Input placeholder="Bottom of every page" value={opts.footer || ""} onChange={(e) => set("footer", e.target.value)} />
-      </div>
-      <div className="flex items-center justify-between text-xs">
-        <span>Page numbers</span><Switch checked={opts.pageNumbers !== false} onCheckedChange={(v) => set("pageNumbers", v)} />
       </div>
       <div className="rounded-lg border bg-card p-3">
         <Tabs value={tab} onValueChange={setTab}>

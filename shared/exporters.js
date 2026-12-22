@@ -41,21 +41,48 @@ export function buildHtmlDocument(rawText, opts = {}) {
     });
     body.push("</ul>");
   }
-  detected.forEach((d) => {
+  const isTableRow = (t) => t.split("|").length >= 3 && !/^[|\s:\-]+$/.test(t);
+  for (let i = 0; i < detected.length; i++) {
+    const d = detected[i];
     const line = ((d.text || d.line) || "").trim();
-    if (!line) return;
-    if (d.level === 1) body.push("<h2>" + inlineMd(line) + "</h2>");
-    else if (d.level === 2) body.push("<h3>" + inlineMd(line) + "</h3>");
-    else if (d.level === 3) body.push("<h4>" + inlineMd(line) + "</h4>");
-    else if (/^[-*\u2022]\s+/.test(line)) body.push("<p>&bull; " + inlineMd(line.replace(/^[-*\u2022]\s+/, "")) + "</p>");
-    else if (/^\d+[.)]\s+/.test(line)) body.push("<p>" + inlineMd(line) + "</p>");
-    else if (line.includes("|") && line.split("|").length >= 3) {
-      const cells = line.split("|").map((c) => "<td>" + inlineMd(c.trim()) + "</td>").join("");
-      tableCount++;
-      body.push("<table class='tbl'><tr>" + cells + "</tr></table><p class='cap'>Table " + tableCount + "</p>");
+    if (!line) continue;
+    if (d.level === 1) { body.push("<h2>" + inlineMd(line) + "</h2>"); continue; }
+    if (d.level === 2) { body.push("<h3>" + inlineMd(line) + "</h3>"); continue; }
+    if (d.level === 3) { body.push("<h4>" + inlineMd(line) + "</h4>"); continue; }
+    if (isTableRow(line)) {
+      const rows = [line.split("|").map((c) => c.trim()).filter((c, idx, a) => !(c === "" && (idx === 0 || idx === a.length - 1)))];
+      while (i + 1 < detected.length) {
+        const nxt = ((detected[i + 1].text || detected[i + 1].line) || "").trim();
+        if (detected[i + 1].level === 0 && (isTableRow(nxt) || /^[|\s:\-]+$/.test(nxt))) {
+          if (isTableRow(nxt)) rows.push(nxt.split("|").map((c) => c.trim()).filter((c, idx, a) => !(c === "" && (idx === 0 || idx === a.length - 1))));
+          i++;
+        } else break;
+      }
+      if (rows.length >= 1) {
+        tableCount++;
+        const head = rows[0].map((c) => "<th>" + inlineMd(c) + "</th>").join("");
+        const rowsHtml = rows.slice(1).map((r) => "<tr>" + r.map((c) => "<td>" + inlineMd(c) + "</td>").join("") + "</tr>").join("");
+        body.push("<table class='tbl'><thead><tr>" + head + "</tr></thead><tbody>" + rowsHtml + "</tbody></table><p class='cap'>Table " + tableCount + "</p>");
+        continue;
+      }
+      body.push("<p>" + inlineMd(line) + "</p>");
+      continue;
     }
-    else body.push("<p>" + inlineMd(line) + "</p>");
-  });
+    if (/^[-*\u2022]\s+/.test(line) || /^\d+[.)]\s+/.test(line)) {
+      const ordered = /^\d+[.)]\s+/.test(line);
+      const items = [line.replace(ordered ? /^\d+[.)]\s+/ : /^[-*\u2022]\s+/, "")];
+      while (i + 1 < detected.length) {
+        const nxt = ((detected[i + 1].text || detected[i + 1].line) || "").trim();
+        const re = ordered ? /^\d+[.)]\s+/ : /^[-*\u2022]\s+/;
+        if (detected[i + 1].level === 0 && re.test(nxt)) { items.push(nxt.replace(re, "")); i++; }
+        else break;
+      }
+      const tag = ordered ? "ol" : "ul";
+      body.push("<" + tag + ">" + items.map((t) => "<li>" + inlineMd(t) + "</li>").join("") + "</" + tag + ">");
+      continue;
+    }
+    body.push("<p>" + inlineMd(line) + "</p>");
+  }
   (opts.images || []).forEach((im, i) => {
     if (!im.dataUrl) return;
     body.push("<div style='text-align:" + (im.align || "center") + "'><img src='" + im.dataUrl + "' style='max-width:100%'/><p class='cap'>Figure " + (i + 1) + ": " + esc(im.caption || "") + "</p></div>");
@@ -66,7 +93,7 @@ export function buildHtmlDocument(rawText, opts = {}) {
     + ".doctitle{text-align:center;border-bottom:3px solid " + accent + ";padding-bottom:10px;color:" + headingColor + "}"
     + "h2{color:" + headingColor + "}h3{color:#333}.cover{text-align:center;padding:80px 0;border-bottom:3px solid " + accent + "}"
     + ".bar{width:40%;height:6px;background:" + accent + ";margin:0 auto 16px;border-radius:3px}"
-    + ".tbl{border-collapse:collapse;width:100%;margin:8px 0}.tbl td{border:1px solid #999;padding:5px 8px}"
+    + ".tbl{border-collapse:collapse;width:100%;margin:8px 0}.tbl td,.tbl th{border:1px solid #999;padding:5px 8px;text-align:left}.tbl th{background:" + accent + ";color:#fff}"
     + ".cap{font-style:italic;font-size:12px;color:#555;text-align:center}.watermark{text-align:center;color:#999;font-weight:bold}.sig{margin-top:24px}";
   const head = opts.header ? "<header style='text-align:center;color:#666;font-size:12px'>" + esc(opts.header) + "</header>" : "";
   const foot = (opts.footer || opts.pageNumbers) ? "<footer style='text-align:center;color:#666;font-size:12px'>" + esc(opts.footer || "") + "</footer>" : "";
@@ -96,13 +123,27 @@ export function buildMarkdownDocument(rawText, opts = {}) {
     });
     out.push("");
   }
-  detected.forEach((d) => {
+  let prevWasTableRow = false;
+  detected.forEach((d, idx) => {
     const line = ((d.text || d.line) || "").trim();
-    if (!line) { out.push(""); return; }
+    if (!line) { out.push(""); prevWasTableRow = false; return; }
+    const isRow = d.level === 0 && line.split("|").length >= 3 && !/^[|\s:\-]+$/.test(line);
     if (d.level === 1) out.push("\n## " + line.replace(/^#{1,3}\s+/, ""));
     else if (d.level === 2) out.push("\n### " + line.replace(/^#{1,3}\s+/, ""));
     else if (d.level === 3) out.push("\n#### " + line.replace(/^#{1,3}\s+/, ""));
-    else out.push(line);
+    else {
+      out.push(line);
+      if (isRow && !prevWasTableRow) {
+        const next = detected[idx + 1] ? ((detected[idx + 1].text || detected[idx + 1].line) || "").trim() : "";
+        const nextIsRow = next.split("|").length >= 3 && !/^[|\s:\-]+$/.test(next);
+        const nextIsSep = /^[|\s:\-]+$/.test(next) && next.includes("-");
+        if (nextIsRow && !nextIsSep) {
+          const cols = line.split("|").map((c) => c.trim()).filter(Boolean).length;
+          out.push("| " + Array(cols).fill("---").join(" | ") + " |");
+        }
+      }
+    }
+    prevWasTableRow = isRow;
   });
   return out.join("\n");
 }

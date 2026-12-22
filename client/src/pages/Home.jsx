@@ -7,14 +7,10 @@ import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import SmartFormatPanel from "@/components/SmartFormatPanel";
 import UploadZone from "@/components/UploadZone";
+import { deriveDocumentTitle } from "@shared/fileName.js";
 import LivePreview from "@/components/LivePreview";
-import BatchPanel from "@/components/BatchPanel";
 import AIPanel from "@/components/AIPanel";
-import BrandKitPanel from "@/components/BrandKitPanel";
-import WorkspacePanels from "@/components/WorkspacePanels";
-import ImagePanel from "@/components/ImagePanel";
-import { useLanguage, LanguagePanel, OfflinePanel, SharePanel } from "@/components/LocaleShare";
-import { FileText, FileSpreadsheet, Presentation, ImageIcon, Upload, X, Sparkles, Loader2, ArrowDownToLine, LogIn, Code2, Braces } from "lucide-react";
+import { FileText, FileSpreadsheet, Presentation, Sparkles, Loader2, ArrowDownToLine, LogIn, Code2, Braces } from "lucide-react";
 const formatConfig = {
   docx: {
     label: "Word",
@@ -60,16 +56,12 @@ const formatConfig = {
   }
 };
 export default function Home() {
-  const [text, setText] = useState(() => {
-    try { return localStorage.getItem("rdf_offline_text") || ""; } catch { return ""; }
-  });
+  const [text, setText] = useState("");
   const [selectedFormat, setSelectedFormat] = useState("pdf");
   const [isConverting, setIsConverting] = useState(false);
-  const [isExtracting, setIsExtracting] = useState(false);
   const [downloadUrl, setDownloadUrl] = useState(null);
   const [downloadFileName, setDownloadFileName] = useState(null);
-  const [uploadedImage, setUploadedImage] = useState(null);
-  const [uploadedImageName, setUploadedImageName] = useState(null);
+  const [uploadedName, setUploadedName] = useState("");
   const [smartOptions, setSmartOptions] = useState({
     template: "blank",
     academic: "none",
@@ -94,53 +86,12 @@ export default function Home() {
     brandAccent: "",
     images: [],
   });
-  const { lang, setLang } = useLanguage();
   const {
     isAuthenticated,
     user,
     logout
   } = useAuth();
-  const ocrMutation = trpc.conversion.ocrExtract.useMutation();
   const convertMutation = trpc.conversion.convertText.useMutation();
-  const handleImageUpload = useCallback(e => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      toast.error("Please upload a JPEG, PNG, or WebP image.");
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      toast.error("Image must be under 10MB.");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result;
-      setUploadedImage(dataUrl);
-      setUploadedImageName(file.name);
-    };
-    reader.readAsDataURL(file);
-  }, []);
-  const handleExtractOCR = useCallback(async () => {
-    if (!uploadedImage) {
-      toast.error("Please upload an image first.");
-      return;
-    }
-    setIsExtracting(true);
-    try {
-      const mimeType = uploadedImage.match(/^data:(image\/\w+);/)?.[1] || "image/jpeg";
-      const result = await ocrMutation.mutateAsync({
-        imageData: uploadedImage,
-        mimeType: mimeType
-      });
-      setText(result.text);
-      toast.success("Text extracted successfully!");
-    } catch (err) {
-      toast.error(err.message || "OCR extraction failed. Please try again.");
-    } finally {
-      setIsExtracting(false);
-    }
-  }, [uploadedImage, isAuthenticated, ocrMutation]);
   const handleConvert = useCallback(async () => {
     if (!text.trim()) {
       toast.error("Please enter some text to convert.");
@@ -153,7 +104,7 @@ export default function Home() {
       const result = await convertMutation.mutateAsync({
         text: text.trim(),
         format: selectedFormat,
-        title: text.trim().split("\n")[0].substring(0, 80) || "Document",
+        title: deriveDocumentTitle(text, uploadedName),
         options: smartOptions,
       });
       setDownloadUrl(result.url);
@@ -169,7 +120,7 @@ export default function Home() {
     } finally {
       setIsConverting(false);
     }
-  }, [text, selectedFormat, smartOptions, convertMutation]);
+  }, [text, selectedFormat, smartOptions, convertMutation, uploadedName]);
   const handleDownload = useCallback(() => {
     if (downloadUrl) {
       const a = document.createElement("a");
@@ -209,7 +160,7 @@ export default function Home() {
           <div className="rgdx-step-card">
             <div className="rgdx-step-num">1</div>
             <h3 className="font-display font-semibold text-foreground mb-1">Add your content</h3>
-            <p className="text-sm text-muted-foreground">Type, paste, upload a file (.txt, .docx, .pdf…), or extract text from a photo.</p>
+            <p className="text-sm text-muted-foreground">Type, paste, or upload a file (.txt, .docx, .pdf…) to get started.</p>
           </div>
           <div className="rgdx-step-card">
             <div className="rgdx-step-num">2</div>
@@ -218,8 +169,8 @@ export default function Home() {
           </div>
           <div className="rgdx-step-card">
             <div className="rgdx-step-num">3</div>
-            <h3 className="font-display font-semibold text-foreground mb-1">Download &amp; share</h3>
-            <p className="text-sm text-muted-foreground">Export as Word or PDF, preview the result, then download or share via WhatsApp or email.</p>
+            <h3 className="font-display font-semibold text-foreground mb-1">Download it</h3>
+            <p className="text-sm text-muted-foreground">Preview the result, then download your polished file in the format you picked.</p>
           </div>
         </div>
       </div>
@@ -231,14 +182,11 @@ export default function Home() {
         <div className="bg-card rounded-2xl border border-border shadow-lg shadow-primary/5 overflow-hidden">
           {/* Format Selector */}
           <div className="p-6 border-b border-border">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-display text-sm font-semibold text-foreground uppercase tracking-wider">
-                Step 1 — Choose your file type
-              </h2>
-              <LanguagePanel lang={lang} setLang={setLang} />
-            </div>
+            <h2 className="font-display text-sm font-semibold text-foreground uppercase tracking-wider mb-4">
+              Step 1 — Choose your file type
+            </h2>
             <p className="text-sm text-muted-foreground mb-4">
-              What do you want to download? Pick <strong className="text-foreground">Word</strong> for editing, <strong className="text-foreground">PDF</strong> for sharing or printing.
+              What do you want to download? Pick <strong className="text-foreground">Word</strong> for editing, <strong className="text-foreground">PDF</strong> for printing.
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
               {Object.keys(formatConfig).map(fmt => <button key={fmt} type="button" aria-pressed={selectedFormat === fmt} onClick={() => {
@@ -252,56 +200,22 @@ export default function Home() {
             </div>
           </div>
 
-          {/* Text Editor + Image Upload */}
+          {/* Text Editor */}
           <div className="p-6 space-y-6">
-            <UploadZone onTextLoaded={(t, name) => { setText(t); setDownloadUrl(null); }} />
-            {/* Image Upload Zone */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <h3 className="font-display text-sm font-semibold text-foreground uppercase tracking-wider flex items-center gap-2">
-                  <ImageIcon className="w-4 h-4" />
-                  Step 2 — Add your content
-                </h3>
-              </div>
-              <p className="text-sm text-muted-foreground mb-3">
-                Upload a photo of handwritten or printed text and RogbaDox will read it for you (OCR).
-              </p>
-              <div className="flex items-center gap-3">
-                <label className="flex-1 flex items-center gap-3 px-4 py-3 rounded-xl border-2 border-dashed border-border hover:border-primary/40 transition-colors cursor-pointer bg-secondary/30">
-                  <Upload className="w-5 h-5 text-muted-foreground shrink-0" />
-                  <span className="text-sm text-muted-foreground truncate">
-                    {uploadedImageName || "Click to upload image (JPEG, PNG, WebP)"}
-                  </span>
-                  <input type="file" accept="image/jpeg,image/png,image/webp" onChange={handleImageUpload} className="hidden" />
-                  {uploadedImage && <button onClick={e => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setUploadedImage(null);
-                    setUploadedImageName(null);
-                  }} className="ml-auto shrink-0 text-muted-foreground hover:text-destructive">
-                    <X className="w-4 h-4" />
-                  </button>}
-                </label>
-                {uploadedImage && <Button onClick={handleExtractOCR} disabled={isExtracting} variant="outline" className="shrink-0">
-                  {isExtracting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Sparkles className="w-4 h-4 mr-2" />}
-                  Extract
-                </Button>}
-              </div>
-            </div>
-
+            <UploadZone onTextLoaded={(t, name) => { setText(t); setUploadedName(name || ""); setDownloadUrl(null); setDownloadFileName(null); }} />
             {/* Text Area */}
             <div>
               <div className="flex items-center justify-between mb-2">
                 <h3 className="font-display text-sm font-semibold text-foreground uppercase tracking-wider flex items-center gap-2">
                   <FileText className="w-4 h-4" />
-                  Or type / paste your text
+                  Step 2 — Add your content
                 </h3>
                 <span className="text-xs text-muted-foreground">
                   {text.length} characters
                 </span>
               </div>
               <p className="text-sm text-muted-foreground mb-3">
-                Don't worry about messy formatting — RogbaDox fixes headings, spacing and lists automatically in the next step.
+                Upload a file above, or type / paste your text here. Don't worry about messy formatting, RogbaDox fixes headings, spacing and lists automatically in the next step.
               </p>
               <Textarea value={text} onChange={e => setText(e.target.value)} placeholder={`Type or paste your text here...
 
@@ -320,14 +234,6 @@ Bob, 25, London`} className="min-h-[280px] font-mono text-sm resize-y bg-seconda
             <SmartFormatPanel text={text} setText={setText} options={smartOptions} setOptions={setSmartOptions} onTemplateFormatChange={(fmt) => { setSelectedFormat(fmt); setDownloadUrl(null); setDownloadFileName(null); }} />
 
             <AIPanel text={text} setText={setText} />
-
-            <OfflinePanel text={text} />
-
-            <BrandKitPanel options={smartOptions} setOptions={setSmartOptions} />
-
-            <ImagePanel options={smartOptions} setOptions={setSmartOptions} />
-
-            <WorkspacePanels text={text} setText={setText} options={smartOptions} setOptions={setSmartOptions} />
 
             {/* Action Buttons */}
             <div className="pt-2">
@@ -355,11 +261,8 @@ Bob, 25, London`} className="min-h-[280px] font-mono text-sm resize-y bg-seconda
               </div>
             </div>
 
-            <LivePreview text={text} options={{ ...smartOptions, rtl: lang === "ar" }} title={text.trim().split("\n")[0].substring(0, 80) || "Preview"} />
+            <LivePreview text={text} options={smartOptions} title={text.trim().split("\n")[0].substring(0, 80) || "Preview"} />
 
-            <BatchPanel format={selectedFormat} options={smartOptions} />
-
-            <SharePanel downloadUrl={downloadUrl} downloadFileName={downloadFileName} text={text} />
           </div>
 
           {/* Sign-in nudge (optional now — conversion works either way) */}

@@ -48,9 +48,15 @@ export async function storagePut(relKey, data, contentType = "application/octet-
     throw new Error(`Storage upload failed: ${error.message}`);
   }
   const { data: publicUrlData } = supabase.storage.from(BUCKET).getPublicUrl(key);
+  // Supabase honours ?download=<name> with a Content-Disposition header, so
+  // the browser saves the clean document name instead of the storage path.
+  const downloadName = key.split("/").pop();
+  const url = downloadName
+    ? `${publicUrlData.publicUrl}?download=${encodeURIComponent(downloadName)}`
+    : publicUrlData.publicUrl;
   return {
     key,
-    url: publicUrlData.publicUrl,
+    url,
     inline: false
   };
 }
