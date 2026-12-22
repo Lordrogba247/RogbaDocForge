@@ -38,4 +38,38 @@ describe("template placeholder detection", () => {
       }
     }
   });
+
+  it("does not block a long bracket-heavy document (prompt toolkit PDF)", () => {
+    // 323 brackets spread through a long real document are content,
+    // not an unedited template: no scary banner, no confirmation dialog.
+    const paragraph =
+      "Use this prompt carefully and adapt it to your situation. " +
+      "Write to [Name] and [briefly explain what you need], then make a " +
+      "[specific request] with a clear deadline and a polite closing. " +
+      "Good prompts state the audience, the goal, the tone and the format, " +
+      "and they give the model enough context to produce a useful answer " +
+      "without guessing. ".repeat(3);
+    const doc = paragraph.repeat(110); // long document, 330 brackets
+    const r = findTemplatePlaceholders(doc, { uploaded: true });
+    expect(r.count).toBeGreaterThan(300);
+    expect(r.isLongDocument).toBe(true);
+    expect(r.needsConfirmation).toBe(false);
+    expect(r.showBanner).toBe(false);
+    expect(r.severity).toBe("subtle");
+    expect(r.examples.length).toBeLessThanOrEqual(5);
+  });
+
+  it("ignores acronym brackets in academic documents", () => {
+    const r = findTemplatePlaceholders(
+      "The [AASM] guideline and [WHO] data agree [12].",
+    );
+    expect(r.count).toBe(0);
+  });
+
+  it("still confirms for a short dense template with known wording", () => {
+    const r = findTemplatePlaceholders(getTemplateStarter("letter"));
+    expect(r.severity).toBe("confirm");
+    expect(r.showBanner).toBe(true);
+    expect(r.needsConfirmation).toBe(true);
+  });
 });

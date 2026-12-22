@@ -65,7 +65,7 @@ export default function Home() {
   const [downloadFileName, setDownloadFileName] = useState(null);
   const [uploadedName, setUploadedName] = useState("");
   const [placeholderDialogOpen, setPlaceholderDialogOpen] = useState(false);
-  const placeholders = useMemo(() => findTemplatePlaceholders(text), [text]);
+  const placeholders = useMemo(() => findTemplatePlaceholders(text, { uploaded: Boolean(uploadedName) }), [text, uploadedName]);
   const [smartOptions, setSmartOptions] = useState({
     template: "blank",
     academic: "none",
@@ -248,13 +248,14 @@ Bob, 25, London`} className="min-h-[280px] font-mono text-sm resize-y bg-seconda
 
             <AIPanel text={text} setText={setText} />
 
-            {placeholders.hasPlaceholders && <div role="alert" className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            {placeholders.showBanner && <div role="alert" className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
               <TriangleAlert className="w-5 h-5 shrink-0" />
               <div>
-                <p className="font-semibold">{placeholders.count} template placeholder{placeholders.count === 1 ? "" : "s"} still in your text</p>
-                <p className="mt-1">Replace {placeholders.examples.slice(0, 3).join(", ")}{placeholders.uniqueCount > 3 ? ` and ${placeholders.uniqueCount - 3} more` : ""} with your real content in Step 2, or they will appear in your downloaded file.</p>
+                <p className="font-semibold">Template placeholders still in your text</p>
+                <p className="mt-1">Replace {placeholders.examples.slice(0, 3).join(", ")}{placeholders.uniqueCount > 3 ? " and a few more" : ""} with your real content in Step 2, or they will appear in your downloaded file.</p>
               </div>
             </div>}
+            {placeholders.showNote && <p className="text-xs text-muted-foreground">This document contains bracketed text. It will be kept exactly as written in your file.</p>}
 
             {/* Action Buttons */}
             <div className="pt-2">
@@ -314,6 +315,20 @@ Bob, 25, London`} className="min-h-[280px] font-mono text-sm resize-y bg-seconda
         </div>
       </div>
     </section>
+    <AlertDialog open={placeholderDialogOpen} onOpenChange={setPlaceholderDialogOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Template placeholders still in your text</AlertDialogTitle>
+          <AlertDialogDescription>
+            This looks like an unedited template: {placeholders.examples.slice(0, 3).join(", ")}{placeholders.uniqueCount > 3 ? " and a few more" : ""}. Replace them with your real content, or generate anyway and they will appear in your file.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel onClick={() => { setPlaceholderDialogOpen(false); document.getElementById("rogbadox-content")?.focus(); }}>Go back and edit</AlertDialogCancel>
+          <AlertDialogAction onClick={() => handleConvert(true)}>Generate anyway</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
 
     {/* Footer */}
     <footer className="border-t border-border py-8">
