@@ -317,7 +317,7 @@ Alice, 30, New York
 Bob, 25, London`} className="min-h-[280px] font-mono text-sm resize-y bg-secondary/20 border-border focus:border-primary/50 focus:ring-primary/20" />
             </div>
 
-            <SmartFormatPanel text={text} setText={setText} options={smartOptions} setOptions={setSmartOptions} />
+            <SmartFormatPanel text={text} setText={setText} options={smartOptions} setOptions={setSmartOptions} onTemplateFormatChange={(fmt) => { setSelectedFormat(fmt); setDownloadUrl(null); setDownloadFileName(null); }} />
 
             <AIPanel text={text} setText={setText} />
 

@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Sparkles, Eye, Undo2, FileText } from "lucide-react";
 
-export default function SmartFormatPanel({ text, setText, options, setOptions }) {
+export default function SmartFormatPanel({ text, setText, options, setOptions, onTemplateFormatChange }) {
   const [tab, setTab] = useState("before");
   const [history, setHistory] = useState([]);
   const opts = options || {};
@@ -21,6 +21,10 @@ export default function SmartFormatPanel({ text, setText, options, setOptions })
     const starter = getTemplateStarter(id);
     if (starter) setText(starter);
     set("template", id);
+    // Slide/sheet layouts download best in their own format, so switch the
+    // selected file type to match (PowerPoint for slides, Excel for sheets).
+    const outputFormat = DOCUMENT_TEMPLATES[id]?.outputFormat;
+    if (outputFormat && onTemplateFormatChange) onTemplateFormatChange(outputFormat);
   };
   const undo = () => {
     if (!history.length) return;
@@ -51,6 +55,7 @@ export default function SmartFormatPanel({ text, setText, options, setOptions })
             <SelectTrigger className="w-full mt-1"><SelectValue /></SelectTrigger>
             <SelectContent>{Object.values(DOCUMENT_TEMPLATES).map((t) => (<SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>))}</SelectContent>
           </Select>
+          <p className="text-[11px] text-muted-foreground mt-1">{(DOCUMENT_TEMPLATES[opts.template] || DOCUMENT_TEMPLATES.blank).description}</p>
         </div>
         <div>
           <label className="text-xs font-medium">School style (APA / MLA)</label>
